@@ -6,6 +6,17 @@
 
 ## Milestone Breakdown (6 Independently Testable Milestones)
 
+| Milestone | Scope | Status | Verification Summary |
+| :--- | :--- | :---: | :--- |
+| **M0** | Architecture, Demo Corpus (5 policies), Eval Dataset (18 cases), Deploy Templates | **DONE** | Committed (`ccb6e38`, `780ab36`); Verifier audited contract & zero secrets |
+| **M1** | Multi-Tenant Auth, RBAC & Workspace Backend | **DONE** | Committed (`1bb8178`); `AuthAndTenantIsolationTest` passing |
+| **M2** | Document Ingestion Pipeline & Hybrid RAG Retrieval | **DONE** | Committed (`1bb8178`); PDF/DOCX/MD/TXT parsers, Hybrid RRF, OpenAI client mock tests passing |
+| **M3** | Production 10-State Agent Engine, Tools, Human Approval, Interrupt/Resume & SSE | **DONE** | Committed (`1bb8178`); 14/14 Maven tests + 18/18 RAG eval (`local-test`) passing; 2 backend security fixes verified |
+| **M4** | Enterprise SaaS Frontend (Vue 3 + TypeScript + Tailwind CSS, 8 Views) | **DONE** | Committed (`83bca7f`); 20/20 Vitest, `vue-tsc` 0 errors, `vite build` clean; SPA logout store-reset fix verified |
+| **M5** | Live Full-Stack E2E, Honest Evaluation Report & Release Readiness | **DONE** | 14/14 live HTTP E2E + 8-view Chrome audit (0 errors); `docs/EVALUATION_REPORT.md` & `README.md` published |
+
+> **Environment Disclosures**: Automated RAG evaluation ran under `AI_PROVIDER=local-test` (`aiConfigured: false`) with `JdbcCosineVectorStore` (no external LLM API key, no local `pgvector` extension, no local Docker CLI, and no live Railway/Vercel/DNS mutations executed). See [`docs/EVALUATION_REPORT.md`](docs/EVALUATION_REPORT.md) for full details.
+
 ### M0 — Architecture, Project Plan, Demo Corpus & Evaluation Dataset
 - **Owner**: Architect
 - **Scope**:
