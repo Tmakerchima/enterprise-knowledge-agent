@@ -62,6 +62,12 @@ backend/logs/
 *.swo
 *~
 
+# Deployment CLI metadata
+.vercel/
+**/.vercel/
+.railway/
+**/.railway/
+
 # OS artifacts
 .DS_Store
 Thumbs.db
