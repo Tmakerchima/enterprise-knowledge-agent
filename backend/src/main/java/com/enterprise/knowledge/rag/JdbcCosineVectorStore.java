@@ -32,7 +32,7 @@ public class JdbcCosineVectorStore implements VectorStore {
             chunk.setEmbeddingJson(VectorMathUtils.toJsonArray(vec));
             chunk.setEmbeddingDimensions(vec.length);
         }
-        chunkRepository.saveAll(chunks);
+        chunkRepository.saveAllAndFlush(chunks);
     }
 
     @Override
@@ -44,8 +44,11 @@ public class JdbcCosineVectorStore implements VectorStore {
         if (allowedAccessLevels == null || allowedAccessLevels.isEmpty() || queryVector == null || queryVector.length == 0) {
             return List.of();
         }
-        List<DocumentChunk> candidates = chunkRepository.findReadyPermittedChunks(
-                workspaceId, allowedAccessLevels, normalizeCategory(category));
+        String normalizedCategory = normalizeCategory(category);
+        List<DocumentChunk> candidates = normalizedCategory == null
+                ? chunkRepository.findReadyPermittedChunks(workspaceId, allowedAccessLevels)
+                : chunkRepository.findReadyPermittedChunksByCategory(
+                        workspaceId, allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
 
         List<ScoredChunk> scored = new ArrayList<>(candidates.size());
         for (DocumentChunk chunk : candidates) {

@@ -21,12 +21,25 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
               AND d.workspaceId = :workspaceId
               AND d.status = 'READY'
               AND c.accessLevel IN :accessLevels
-              AND (:category IS NULL OR LOWER(c.category) = LOWER(:category))
             """)
     List<DocumentChunk> findReadyPermittedChunks(
             @Param("workspaceId") UUID workspaceId,
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels
+    );
+
+    @Query("""
+            SELECT c FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE c.workspaceId = :workspaceId
+              AND d.workspaceId = :workspaceId
+              AND d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+              AND LOWER(c.category) = :categoryLower
+            """)
+    List<DocumentChunk> findReadyPermittedChunksByCategory(
+            @Param("workspaceId") UUID workspaceId,
             @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels,
-            @Param("category") String category
+            @Param("categoryLower") String categoryLower
     );
 
     @Modifying

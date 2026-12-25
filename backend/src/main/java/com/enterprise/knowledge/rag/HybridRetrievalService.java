@@ -104,8 +104,10 @@ public class HybridRetrievalService {
 
         // Mandatory tenant + RBAC pre-filtering!
         Set<DocumentAccessLevel> allowedAccessLevels = accessControl.resolveAllowedAccessLevels(principal, requestedAccessFilter);
-        List<DocumentChunk> permittedChunks = chunkRepository.findReadyPermittedChunks(
-                principal.workspaceId(), allowedAccessLevels, normalizedCategory);
+        List<DocumentChunk> permittedChunks = normalizedCategory == null
+                ? chunkRepository.findReadyPermittedChunks(principal.workspaceId(), allowedAccessLevels)
+                : chunkRepository.findReadyPermittedChunksByCategory(
+                        principal.workspaceId(), allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
 
         if (permittedChunks.isEmpty()) {
             long latency = System.currentTimeMillis() - start;

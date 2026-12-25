@@ -108,6 +108,7 @@ public class DocumentIngestionService {
             // 4. Persist chunks + embeddings atomically & mark READY
             transactionTemplate.executeWithoutResult(status -> {
                 chunkRepository.deleteByWorkspaceIdAndDocumentId(workspaceId, documentId);
+                chunkRepository.flush();
                 List<DocumentChunk> entities = new ArrayList<>(textChunks.size());
                 for (TextChunk tc : textChunks) {
                     DocumentChunk entity = new DocumentChunk();

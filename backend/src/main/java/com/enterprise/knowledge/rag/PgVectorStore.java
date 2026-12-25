@@ -38,19 +38,26 @@ public class PgVectorStore implements VectorStore {
     public void initializeExtensionAndColumn() {
         jdbcTemplate.execute("CREATE EXTENSION IF NOT EXISTS vector");
         jdbcTemplate.execute("ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS embedding_vector vector");
-        log.info("pgvector extension and document_chunks.embedding_vector column verified");
+        int backfilled = jdbcTemplate.update(
+                "UPDATE document_chunks SET embedding_vector = CAST(embedding_json AS vector) "
+                        + "WHERE embedding_vector IS NULL AND embedding_json IS NOT NULL AND embedding_json LIKE '[%]'");
+        log.info("pgvector extension and document_chunks.embedding_vector column verified (backfilled {} chunks)", backfilled);
     }
 
     @Override
     public void indexChunks(List<DocumentChunk> chunks, List<double[]> embeddings) {
+        // Persist and FLUSH chunk INSERTs before running native pgvector JDBC UPDATEs!
         fallbackStore.indexChunks(chunks, embeddings);
         for (int i = 0; i < chunks.size() && i < embeddings.size(); i++) {
             DocumentChunk chunk = chunks.get(i);
             String vecLiteral = VectorMathUtils.toPgVectorLiteral(embeddings.get(i));
-            jdbcTemplate.update(
+            int updated = jdbcTemplate.update(
                     "UPDATE document_chunks SET embedding_vector = CAST(? AS vector) WHERE id = ? AND workspace_id = ?",
                     vecLiteral, chunk.getId(), chunk.getWorkspaceId()
             );
+            if (updated == 0) {
+                log.warn("PgVectorStore updated 0 rows for chunk {} in workspace {}", chunk.getId(), chunk.getWorkspaceId());
+            }
         }
     }
 
@@ -70,7 +77,7 @@ public class PgVectorStore implements VectorStore {
             boolean hasCategory = category != null && !category.isBlank();
 
             StringBuilder sql = new StringBuilder("""
-                    SELECT c.id, (1.0 - (c.embedding_vector <=> CAST(? AS vector))) AS similarity
+                    SELECT c.id::text AS id, (1.0 - (c.embedding_vector <=> CAST(? AS vector))) AS similarity
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE c.workspace_id = ?
@@ -88,8 +95,8 @@ public class PgVectorStore implements VectorStore {
             params.addAll(levels);
 
             if (hasCategory) {
-                sql.append(" AND LOWER(c.category) = LOWER(?)");
-                params.add(category.trim());
+                sql.append(" AND LOWER(c.category) = ?");
+                params.add(category.trim().toLowerCase(Locale.ROOT));
             }
             sql.append(" ORDER BY c.embedding_vector <=> CAST(? AS vector) ASC LIMIT ?");
             params.add(vecLiteral);

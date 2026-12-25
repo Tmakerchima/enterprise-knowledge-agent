@@ -90,6 +90,21 @@ class AdminAndRetrievalModesTest {
             assertThat(res.getResponse().getContentAsString()).contains("02-travel-reimbursement-policy.md");
         }
 
+        // Also test explicit category filter (findReadyPermittedChunksByCategory) alongside null category
+        MvcResult catRes = mockMvc.perform(post("/api/v1/knowledge/search")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "query", "一线城市出差酒店住宿标准是多少",
+                                "mode", "HYBRID",
+                                "category", "travel",
+                                "topK", 3
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalHits").value(org.hamcrest.Matchers.greaterThan(0)))
+                .andReturn();
+        assertThat(catRes.getResponse().getContentAsString()).contains("02-travel-reimbursement-policy.md");
+
         // Flagship short query must preserve complete hotel tier table (650/480/350/30%) and backtick filenames
         MvcResult flagshipRes = mockMvc.perform(post("/api/v1/chat/ask")
                         .header("Authorization", "Bearer " + memberToken)
