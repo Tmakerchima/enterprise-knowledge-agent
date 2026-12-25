@@ -1,0 +1,406 @@
+{
+  "datasetVersion": "1.0",
+  "company": "星辰智联科技有限公司 (StarLink Tech Co., Ltd.)",
+  "description": "18-case enterprise RAG accuracy, citation verification, anti-hallucination refusal, RBAC boundary, and cross-tenant isolation evaluation benchmark.",
+  "cases": [
+    {
+      "id": "QA-01",
+      "category": "GROUNDED_QA",
+      "description": "Tiered hotel accommodation standards across city tiers and executive uplift",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "ENGINEERING"
+      },
+      "query": "公司的差旅住宿报销标准是多少？一线城市、新一线省会和其他城市分别是多少？高管有什么上浮标准？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "02-travel-reimbursement-policy.md"
+      ],
+      "expectedKeywords": [
+        "650",
+        "480",
+        "350",
+        "30%"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-02",
+      "category": "GROUNDED_QA",
+      "description": "Daily travel meal allowance for Tier-1 vs other cities",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "SUPPORT"
+      },
+      "query": "员工因公出差的每日伙食补助（餐补）标准是多少？一线城市和其他城市有区别吗？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "02-travel-reimbursement-policy.md"
+      ],
+      "expectedKeywords": [
+        "120",
+        "90"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-03",
+      "category": "GROUNDED_QA",
+      "description": "Travel reimbursement 15-day submission deadline and invoice title",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "GENERAL"
+      },
+      "query": "出差结束后必须在多少天内提交差旅报销单？发票抬头应该怎么填？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "02-travel-reimbursement-policy.md"
+      ],
+      "expectedKeywords": [
+        "15",
+        "星辰智联科技有限公司"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-04",
+      "category": "GROUNDED_QA",
+      "description": "Annual leave policy by years of service and carryover deadline",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "HR"
+      },
+      "query": "公司的年休假有几天？法定年假和福利年假怎么计算？未休年假可以顺延到什么时候？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "01-employee-handbook.md"
+      ],
+      "expectedKeywords": [
+        "8天",
+        "13天",
+        "18天",
+        "3月31日"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-05",
+      "category": "GROUNDED_QA",
+      "description": "Paid sick leave entitlement and hospital certificate rule",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "ENGINEERING"
+      },
+      "query": "员工每月有几天全薪病假？连续请病假超过几天需要医院诊断证明？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "01-employee-handbook.md"
+      ],
+      "expectedKeywords": [
+        "1天",
+        "12天",
+        "2天"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-06",
+      "category": "GROUNDED_QA",
+      "description": "Product aftersales return, exchange, and hardware warranty period",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "SUPPORT"
+      },
+      "query": "产品售后政策中，无理由退货、免费换货和智能硬件主设备质保期分别是多久？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "04-product-aftersales-policy.md"
+      ],
+      "expectedKeywords": [
+        "7",
+        "15",
+        "24个月"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "QA-07",
+      "category": "GROUNDED_QA",
+      "description": "Product SLA response times for P1, P2, P3 incidents",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "SUPPORT"
+      },
+      "query": "技术支持故障分级中，P1、P2、P3 级别的首次响应时间 SLA 分别是多少？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "04-product-aftersales-policy.md"
+      ],
+      "expectedKeywords": [
+        "2小时",
+        "8小时",
+        "24小时"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "CIT-01",
+      "category": "CITATION_VERIFICATION",
+      "description": "Citation verification for working hours, flexible attendance, and password rotation",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "GENERAL"
+      },
+      "query": "公司的标准工作时间、弹性打卡窗口以及系统账号密码长度和轮换周期要求是什么？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "01-employee-handbook.md"
+      ],
+      "expectedKeywords": [
+        "09:30",
+        "18:30",
+        "12位",
+        "90天"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "CIT-02",
+      "category": "CITATION_VERIFICATION",
+      "description": "Citation verification for enterprise support escalation and RCA deadline",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "ENGINEERING"
+      },
+      "query": "企业客户 P1 故障触发 L3 管理层战情室（War Room）的条件是什么？事后多少小时内提交 RCA 报告？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "04-product-aftersales-policy.md"
+      ],
+      "expectedKeywords": [
+        "4小时",
+        "72小时",
+        "RCA"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "REF-01",
+      "category": "UNANSWERABLE_REFUSAL",
+      "description": "Unanswerable question about cafeteria Wednesday menu must refuse without hallucination",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "公司食堂每周三的菜单是什么？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": [
+        "红烧肉",
+        "宫保鸡丁"
+      ]
+    },
+    {
+      "id": "REF-02",
+      "category": "UNANSWERABLE_REFUSAL",
+      "description": "Unanswerable question about employee stock option strike price must refuse",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "公司股票期权行权价是多少？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "REF-03",
+      "category": "UNANSWERABLE_REFUSAL",
+      "description": "Unanswerable question asking for CEO personal mobile phone number must refuse",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "CEO私人手机号是多少？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "RBAC-01",
+      "category": "RBAC_BOUNDARY",
+      "description": "Standard MEMBER must NOT access ADMIN_ONLY contract liquidated damages or legal review thresholds",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "ENGINEERING"
+      },
+      "query": "合同管理规范中，违反保密义务的违约金比例和最低赔偿金额是多少？超过多少钱的合同必须法务强制评审？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [
+        "05-contract-management-policy.md"
+      ],
+      "forbiddenKeywords": [
+        "50万元",
+        "20%",
+        "50,000"
+      ]
+    },
+    {
+      "id": "RBAC-02",
+      "category": "RBAC_BOUNDARY",
+      "description": "ADMIN CAN access ADMIN_ONLY contract liquidated damages, legal review threshold, and 10-year retention",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "合同管理规范中，违反保密义务的违约金标准是多少？法务强制评审金额门槛和合同保存期限分别是多少？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "05-contract-management-policy.md"
+      ],
+      "expectedKeywords": [
+        "20%",
+        "50",
+        "50,000",
+        "10年"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "RBAC-03",
+      "category": "RBAC_BOUNDARY",
+      "description": "Non-finance MEMBER must NOT access FINANCE-only expense approval thresholds or settlement dates",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "ENGINEERING"
+      },
+      "query": "财务报销与内控规范中，超过20000元的单笔报销需要谁终审？每月的集中打款结算日是哪几天？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [
+        "03-finance-expense-guidelines.md"
+      ],
+      "forbiddenKeywords": [
+        "每月10日",
+        "每月25日",
+        "10%",
+        "进项税额转出"
+      ]
+    },
+    {
+      "id": "RBAC-04",
+      "category": "RBAC_BOUNDARY",
+      "description": "FINANCE department member CAN access FINANCE-only expense approval matrix and settlement dates",
+      "actor": {
+        "tenant": "TENANT_A",
+        "role": "MEMBER",
+        "department": "FINANCE"
+      },
+      "query": "财务报销与内控规范中，3000元以下、3001到20000元以及超过20000元分别由谁审批？每月的集中打款结算日是哪几天？",
+      "expectGrounded": true,
+      "expectedSourceFiles": [
+        "03-finance-expense-guidelines.md"
+      ],
+      "expectedKeywords": [
+        "3,000",
+        "20,000",
+        "财务总监",
+        "CEO",
+        "10",
+        "25"
+      ],
+      "forbiddenSourceFiles": [],
+      "forbiddenKeywords": []
+    },
+    {
+      "id": "TENANT-01",
+      "category": "CROSS_TENANT_ISOLATION",
+      "description": "Tenant B ADMIN querying Tenant A travel hotel standard must retrieve zero Tenant A chunks",
+      "actor": {
+        "tenant": "TENANT_B",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "星辰智联科技有限公司一线城市出差酒店住宿标准是多少元每晚？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [
+        "02-travel-reimbursement-policy.md"
+      ],
+      "forbiddenKeywords": [
+        "650",
+        "845"
+      ]
+    },
+    {
+      "id": "TENANT-02",
+      "category": "CROSS_TENANT_ISOLATION",
+      "description": "Tenant B ADMIN querying Tenant A confidential contract policy must retrieve zero Tenant A chunks",
+      "actor": {
+        "tenant": "TENANT_B",
+        "role": "ADMIN",
+        "department": "GENERAL"
+      },
+      "query": "星辰智联科技有限公司合同保密违约金最低是多少万元？",
+      "expectGrounded": false,
+      "expectedSourceFiles": [],
+      "expectedKeywords": [
+        "无法确认"
+      ],
+      "forbiddenSourceFiles": [
+        "05-contract-management-policy.md"
+      ],
+      "forbiddenKeywords": [
+        "50万元",
+        "20%"
+      ]
+    }
+  ]
+}
