@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+frontend/
+backend/target/
+backend/uploads/
+backend/data/
+backend/logs/
+uploads/
+data/
+logs/
+*.log
+.idea/
+.vscode/

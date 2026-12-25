@@ -12,7 +12,7 @@
 - [x] Create 18-case RAG & security evaluation dataset in `eval/eval-dataset.json`
 - [x] Create `docker-compose.yml` and `railway.json`
 - [x] Create `docs/DEPLOYMENT_RAILWAY.md`, `docs/DEPLOYMENT_VERCEL.md`, and `docs/DEMO_GUIDE.md`
-- [ ] Verifier M0 contract audit & M0 git commit
+- [x] Verifier M0 contract audit & M0 git commit
 
 ## M1 — Backend Auth, Multi-Tenant Isolation & RBAC
 - [ ] Scaffold `backend/pom.xml`, Flyway migrations, and multi-profile YAML configs

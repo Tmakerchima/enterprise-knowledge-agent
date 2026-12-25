@@ -29,7 +29,7 @@ This guide covers deploying the **Enterprise Knowledge Agent** Java 21 / Spring 
 
 1. Click **+ New -> GitHub Repo** and select this repository.
 2. In the Backend Service **Settings**:
-   - **Root Directory**: Set to `backend` (matches `backend/Dockerfile` build context) — OR keep repository root if using root `railway.json` with a root-context Dockerfile.
+   - **Root Directory**: Leave as repository root `/` (unified Docker build context `.` matches both root [`railway.json`](../railway.json) and [`docker-compose.yml`](../docker-compose.yml), and packages `demo-docs/` and `eval/` into the image).
    - **Builder**: `Dockerfile` (`backend/Dockerfile`, configured in root [`railway.json`](../railway.json)).
    - **Healthcheck Path**: `/api/health` (timeout `120s`).
 3. Generate a public domain under **Settings -> Networking -> Generate Domain** (e.g. `https://knowledge-api.up.railway.app`).
