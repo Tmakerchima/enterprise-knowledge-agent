@@ -1,0 +1,31 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:knowledge_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+app:
+  jwt:
+    secret: test-jwt-secret-key-for-automated-integration-tests-minimum-32-bytes
+    expiration-ms: 3600000
+  storage:
+    upload-dir: ./target/test-uploads
+  vector-store:
+    mode: jdbc
+  ai:
+    provider: local-test
+    timeout-seconds: 5
+    max-retries: 2
+    retry-backoff-ms: 50
+  agent:
+    tool-timeout-seconds: 5
+    tool-max-retries: 2
+  demo:
+    seed-enabled: false
+    docs-dir: ../demo-docs

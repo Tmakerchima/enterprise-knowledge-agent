@@ -1,0 +1,86 @@
+server:
+  port: ${PORT:8080}
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+spring:
+  application:
+    name: enterprise-knowledge-agent
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${PGHOST:localhost}:${PGPORT:5432}/${PGDATABASE:knowledge_agent}}
+    username: ${SPRING_DATASOURCE_USERNAME:${PGUSER:postgres}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${PGPASSWORD:postgres}}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:10}
+      minimum-idle: 2
+      connection-timeout: 15000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: ${APP_MAX_FILE_SIZE:${MAX_UPLOAD_SIZE:25MB}}
+      max-request-size: ${APP_MAX_FILE_SIZE:${MAX_UPLOAD_SIZE:25MB}}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-this-default-dev-jwt-secret-key-min-32-chars-enterprise-knowledge-agent}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,https://knowledge.tmakerchima.cn}
+  storage:
+    upload-dir: ${APP_UPLOAD_DIR:${UPLOAD_DIR:./uploads}}
+  vector-store:
+    mode: ${APP_VECTOR_STORE_MODE:${VECTOR_STORE_MODE:auto}}
+    dimensions: ${AI_EMBEDDING_DIMENSIONS:1536}
+  ai:
+    provider: ${AI_PROVIDER:openai}
+    base-url: ${AI_BASE_URL:https://api.openai.com/v1}
+    api-key: ${AI_API_KEY:}
+    chat-model: ${AI_CHAT_MODEL:gpt-4o-mini}
+    embedding-model: ${AI_EMBEDDING_MODEL:text-embedding-3-small}
+    timeout-seconds: ${AI_TIMEOUT_SECONDS:30}
+    max-retries: ${AI_MAX_RETRIES:2}
+    retry-backoff-ms: ${AI_RETRY_BACKOFF_MS:500}
+    prompt-cost-per-1k: ${AI_PROMPT_COST_PER_1K:0.00015}
+    completion-cost-per-1k: ${AI_COMPLETION_COST_PER_1K:0.00060}
+    embedding-cost-per-1k: ${AI_EMBEDDING_COST_PER_1K:0.00002}
+  rag:
+    chunk-size: ${RAG_CHUNK_SIZE:650}
+    chunk-overlap: ${RAG_CHUNK_OVERLAP:120}
+    default-top-k: ${RAG_DEFAULT_TOP_K:5}
+    min-confidence-score: ${RAG_MIN_CONFIDENCE_SCORE:0.22}
+    rrf-k: ${RAG_RRF_K:60}
+  agent:
+    tool-timeout-seconds: ${AGENT_TOOL_TIMEOUT_SECONDS:20}
+    tool-max-retries: ${AGENT_TOOL_MAX_RETRIES:2}
+    max-history-messages: ${AGENT_MAX_HISTORY_MESSAGES:10}
+  demo:
+    seed-enabled: ${APP_DEMO_SEED_ENABLED:false}
+    docs-dir: ${APP_DEMO_DOCS_DIR:../demo-docs}
+    workspace-name: ${DEMO_WORKSPACE_NAME:星辰智联科技有限公司（演示空间）}
+    admin-email: ${DEMO_ADMIN_EMAIL:admin@starlinktech.demo}
+    admin-password: ${DEMO_ADMIN_PASSWORD:}
+    finance-email: ${DEMO_FINANCE_EMAIL:finance@starlinktech.demo}
+    finance-password: ${DEMO_FINANCE_PASSWORD:}
+    member-email: ${DEMO_MEMBER_EMAIL:member@starlinktech.demo}
+    member-password: ${DEMO_MEMBER_PASSWORD:}
