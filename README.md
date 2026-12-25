@@ -150,10 +150,11 @@ Copy [`.env.example`](.env.example) for local use. **Never commit real API keys,
 
 ---
 
-## Deployment Guides (Railway + Vercel)
+## Deployment Guides (Render / Railway + Vercel)
 
+- **Backend -> Render (Blueprint)**: Uses root [`render.yaml`](render.yaml) (PostgreSQL 16 + Docker Web Service `backend/Dockerfile`, Free tier 512 MB tuned, `/api/health` healthcheck). Full instructions in **[`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md)**.
 - **Backend -> Railway**: Uses root [`railway.json`](railway.json) (`DOCKERFILE` builder -> `backend/Dockerfile`, repo-root build context `.`, `/api/health` healthcheck). Full instructions in **[`docs/DEPLOYMENT_RAILWAY.md`](docs/DEPLOYMENT_RAILWAY.md)**.
-- **Frontend -> Vercel**: Uses [`frontend/vercel.json`](frontend/vercel.json) (SPA fallback `/(.*) -> /index.html` + security headers) targeting custom domain **`https://knowledge.tmakerchima.cn`** (DNS `CNAME` recommendation only — no automated DNS changes). Full instructions in **[`docs/DEPLOYMENT_VERCEL.md`](docs/DEPLOYMENT_VERCEL.md)**.
+- **Frontend -> Vercel (Live)**: Uses [`frontend/vercel.json`](frontend/vercel.json) (SPA fallback `/(.*) -> /index.html` + security headers) — deployed at `https://enterprise-knowledge-agent-beryl.vercel.app` and bound to custom domain **`https://knowledge.tmakerchima.cn`** (DNS `CNAME` recommendation only — no automated DNS changes). Full instructions in **[`docs/DEPLOYMENT_VERCEL.md`](docs/DEPLOYMENT_VERCEL.md)**.
 
 ---
 
@@ -192,6 +193,7 @@ npm run build
 - [`TASKS.md`](TASKS.md) — Milestone completion checklist
 - [`docs/EVALUATION_REPORT.md`](docs/EVALUATION_REPORT.md) — Quantitative 18-case RAG evaluation report, security audit fixes & environment disclosures
 - [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) — Step-by-step interactive walkthrough with seeded StarLink Tech corpus
+- [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md) — Render Blueprint (`render.yaml`) backend + PostgreSQL 16 deployment guide
 - [`docs/DEPLOYMENT_RAILWAY.md`](docs/DEPLOYMENT_RAILWAY.md) — Railway backend + PostgreSQL `pgvector` deployment guide
 - [`docs/DEPLOYMENT_VERCEL.md`](docs/DEPLOYMENT_VERCEL.md) — Vercel frontend + `https://knowledge.tmakerchima.cn` custom domain guide
 

@@ -1,0 +1,65 @@
+# Render Blueprint for Enterprise Knowledge Agent (Backend + PostgreSQL 16)
+# Import via https://dashboard.render.com/ -> New + -> Blueprint
+# Docs: docs/DEPLOYMENT_RENDER.md
+
+databases:
+  - name: enterprise-knowledge-db
+    plan: free
+    postgresMajorVersion: "16"
+    databaseName: knowledge_agent
+    user: knowledge_user
+
+services:
+  - type: web
+    name: enterprise-knowledge-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: DATABASE_URL
+        fromDatabase:
+          name: enterprise-knowledge-db
+          property: connectionString
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRATION_MS
+        value: "86400000"
+      - key: APP_VECTOR_STORE_MODE
+        value: auto
+      # Starts in offline local-test mode so the live demo works without an external API key.
+      # To enable a live LLM later, switch AI_PROVIDER=openai and add AI_API_KEY in Render Environment.
+      - key: AI_PROVIDER
+        value: local-test
+      - key: AI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: AI_CHAT_MODEL
+        value: gpt-4o-mini
+      - key: AI_EMBEDDING_MODEL
+        value: text-embedding-3-small
+      - key: APP_DEMO_SEED_ENABLED
+        value: "true"
+      - key: APP_DEMO_DOCS_DIR
+        value: /app/demo-docs
+      - key: DEMO_ADMIN_EMAIL
+        value: admin@starlinktech.demo
+      - key: DEMO_ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_FINANCE_EMAIL
+        value: finance@starlinktech.demo
+      - key: DEMO_FINANCE_PASSWORD
+        sync: false
+      - key: DEMO_MEMBER_EMAIL
+        value: member@starlinktech.demo
+      - key: DEMO_MEMBER_PASSWORD
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://knowledge.tmakerchima.cn,https://enterprise-knowledge-agent-beryl.vercel.app,https://enterprise-knowledge-agent.vercel.app,http://localhost:5173
+      # Caps JVM heap + metaspace with SerialGC so Spring Boot 3 stays comfortably under Render Free tier 512 MB RAM
+      - key: JAVA_TOOL_OPTIONS
+        value: -Xmx288m -Xms96m -XX:MaxMetaspaceSize=144m -XX:+UseSerialGC
