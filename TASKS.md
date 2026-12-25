@@ -37,12 +37,12 @@
 - [ ] Pass complete `mvn test` suite including 18-case RAG evaluation report
 
 ## M4 — Frontend Vue 3 SaaS Application
-- [ ] Scaffold Vue 3 + TypeScript + Vite + Tailwind CSS + Pinia + Vue Router
-- [ ] Implement Landing, Auth, App Shell (Light/Dark theme), and Dashboard pages
-- [ ] Implement AI Chat page (SSE streaming, agent states, inline citations, interrupt/resume, approval card, citation & trace drawer)
-- [ ] Implement Knowledge Base, Document Management, History & Logs, and Settings pages
-- [ ] Create `frontend/vercel.json`, `frontend/.env.example`, and Vitest suite
-- [ ] Pass `type-check`, `npm run build`, and `npm test`
+- [x] Scaffold Vue 3 + TypeScript + Vite + Tailwind CSS + Pinia + Vue Router
+- [x] Implement Landing, Auth, App Shell (Light/Dark theme), and Dashboard pages
+- [x] Implement AI Chat page (SSE streaming, agent states, inline citations, interrupt/resume, approval card, citation & trace drawer)
+- [x] Implement Knowledge Base, Document Management, History & Logs, and Settings pages
+- [x] Create `frontend/vercel.json`, `frontend/.env.example`, and Vitest suite
+- [x] Pass `type-check`, `npm run build`, and `npm test` (20/20 Vitest + SPA session-reset security fix verified)
 
 ## M5 — Live E2E Verification, Honest Evaluation Report & Release Docs
 - [ ] Run Verifier independent audit of backend `mvn test` & frontend `npm test` / `npm run build`
