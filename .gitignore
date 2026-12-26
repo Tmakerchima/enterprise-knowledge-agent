@@ -68,6 +68,12 @@ backend/logs/
 .railway/
 **/.railway/
 
+# Rendered demo video binaries (keep narration script .md and .srt trackable)
+demo-video/*.mp4
+demo-video/*.webm
+demo-video/**/*.mp4
+demo-video/**/*.webm
+
 # OS artifacts
 .DS_Store
 Thumbs.db
