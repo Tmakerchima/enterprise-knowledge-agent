@@ -43,12 +43,18 @@ const CATEGORY_LABELS: Record<string, string> = {
 }
 
 /**
- * Extracts a normalized enterprise/company provenance label from document title or filename.
+ * Extracts a normalized enterprise/company provenance label from real workspaceName first,
+ * falling back to document title or filename heuristics when workspaceName is absent.
  */
 export function extractCompanyName(doc: {
+  workspaceName?: string | null
   title?: string | null
   fileName?: string | null
 }): string {
+  const wsName = (doc.workspaceName || '').trim()
+  if (wsName) {
+    return wsName
+  }
   const title = (doc.title || '').trim()
   const fileName = (doc.fileName || '').trim()
 
@@ -89,6 +95,7 @@ export function categoryLabel(category?: string | null): string {
 
 export interface CompanyBreakdown {
   company: string
+  workspaceId?: string
   documentCount: number
   readyCount: number
   chunkCount: number
@@ -114,7 +121,13 @@ export interface CorpusProvenanceSummary {
 export function summarizeCorpusProvenance(docs: DocumentItem[]): CorpusProvenanceSummary {
   const companyMap = new Map<
     string,
-    { documentCount: number; readyCount: number; chunkCount: number; categories: Set<string> }
+    {
+      workspaceId?: string
+      documentCount: number
+      readyCount: number
+      chunkCount: number
+      categories: Set<string>
+    }
   >()
   const categoryMap = new Map<string, { documentCount: number; chunkCount: number }>()
 
@@ -127,8 +140,16 @@ export function summarizeCorpusProvenance(docs: DocumentItem[]): CorpusProvenanc
     const company = extractCompanyName(doc)
     let cEntry = companyMap.get(company)
     if (!cEntry) {
-      cEntry = { documentCount: 0, readyCount: 0, chunkCount: 0, categories: new Set() }
+      cEntry = {
+        workspaceId: doc.workspaceId,
+        documentCount: 0,
+        readyCount: 0,
+        chunkCount: 0,
+        categories: new Set()
+      }
       companyMap.set(company, cEntry)
+    } else if (!cEntry.workspaceId && doc.workspaceId) {
+      cEntry.workspaceId = doc.workspaceId
     }
     cEntry.documentCount += 1
     if (doc.status === 'READY') cEntry.readyCount += 1
@@ -149,6 +170,7 @@ export function summarizeCorpusProvenance(docs: DocumentItem[]): CorpusProvenanc
   const byCompany: CompanyBreakdown[] = Array.from(companyMap.entries())
     .map(([company, v]) => ({
       company,
+      workspaceId: v.workspaceId,
       documentCount: v.documentCount,
       readyCount: v.readyCount,
       chunkCount: v.chunkCount,

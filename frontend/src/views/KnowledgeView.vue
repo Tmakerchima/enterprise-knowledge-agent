@@ -11,6 +11,7 @@ import {
   BookOpen
 } from 'lucide-vue-next'
 import { documentsApi, knowledgeApi } from '@/api/endpoints'
+import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type {
@@ -27,6 +28,7 @@ import {
   summarizeCorpusProvenance
 } from '@/utils/corpusMeta'
 
+const auth = useAuthStore()
 const toast = useToastStore()
 
 const activeTab = ref<'search' | 'explorer'>('search')
@@ -37,13 +39,14 @@ const form = reactive({
   mode: 'HYBRID' as RetrievalMode,
   topK: 5,
   category: '',
-  accessLevel: '' as '' | AccessLevel
+  accessLevel: '' as '' | AccessLevel,
+  workspaceId: ''
 })
 const searching = ref(false)
 const searchResult = ref<SearchResponse | null>(null)
 const expandedChunks = ref<Record<string, boolean>>({})
 
-const sampleQueries = [
+const GLOBAL_SAMPLE_QUERIES = [
   '一线城市出差酒店住宿报销标准是多少？',
   'GitLab 官方手册远程办公与差旅报销规范',
   'Google 商业行为准则与利益冲突规定',
@@ -51,11 +54,28 @@ const sampleQueries = [
   'Netflix 企业文化核心原则与 Keeper Test'
 ]
 
+const TENANT_SAMPLE_QUERIES = [
+  '一线城市出差酒店住宿报销标准是多少？',
+  '产品售后保修期和SLA响应时间是多少？',
+  '员工年假、病假和考勤管理制度',
+  '财务报销审批金额阈值与结算日期'
+]
+
+const sampleQueries = computed(() =>
+  auth.isGlobalAdmin ? GLOBAL_SAMPLE_QUERIES : TENANT_SAMPLE_QUERIES
+)
+
+const tenantWorkspaces = computed(() =>
+  [...auth.workspaces].sort(
+    (a, b) => (b.chunkCount ?? 0) - (a.chunkCount ?? 0) || a.name.localeCompare(b.name)
+  )
+)
+
 // Chunk explorer state
 const docs = ref<DocumentItem[]>([])
 const docsLoading = ref(false)
 const docSearchFilter = ref('')
-const docCompanyFilter = ref('')
+const docWorkspaceFilter = ref('')
 const selectedDocId = ref<string | null>(null)
 const docChunks = ref<DocumentChunk[]>([])
 const chunksLoading = ref(false)
@@ -66,13 +86,15 @@ const provenance = computed(() => summarizeCorpusProvenance(docs.value))
 const filteredExplorerDocs = computed(() => {
   const q = docSearchFilter.value.trim().toLowerCase()
   return docs.value.filter((doc) => {
-    const company = extractCompanyName(doc)
-    if (docCompanyFilter.value && company !== docCompanyFilter.value) return false
+    if (auth.isGlobalAdmin && docWorkspaceFilter.value && doc.workspaceId !== docWorkspaceFilter.value) {
+      return false
+    }
     if (!q) return true
+    const tenant = doc.workspaceName || extractCompanyName(doc)
     return (
       (doc.title || '').toLowerCase().includes(q) ||
       doc.fileName.toLowerCase().includes(q) ||
-      company.toLowerCase().includes(q) ||
+      tenant.toLowerCase().includes(q) ||
       (doc.category || '').toLowerCase().includes(q) ||
       categoryLabel(doc.category).toLowerCase().includes(q)
     )
@@ -105,7 +127,8 @@ async function runSearch(customQuery?: string) {
       mode: form.mode,
       topK: form.topK,
       category: form.category || null,
-      accessLevel: form.accessLevel || null
+      accessLevel: form.accessLevel || null,
+      ...(auth.isGlobalAdmin && form.workspaceId ? { workspaceId: form.workspaceId } : {})
     })
   } catch (err) {
     toast.error('混合检索失败', err instanceof Error ? err.message : undefined)
@@ -148,6 +171,9 @@ function toggleChunkExpand(chunkId: string) {
 }
 
 onMounted(() => {
+  if (auth.isGlobalAdmin) {
+    void auth.fetchWorkspaces()
+  }
   void loadDocuments()
 })
 </script>
@@ -189,7 +215,8 @@ onMounted(() => {
         v-if="provenance.totalDocuments > 0"
         class="font-mono text-xs text-slate-500 dark:text-slate-400"
       >
-        {{ provenance.uniqueCompanies }} 家企业 · {{ provenance.totalDocuments }} 份文档 ·
+        <template v-if="auth.isGlobalAdmin">{{ tenantWorkspaces.length || provenance.uniqueCompanies }} 家企业租户 · </template>
+        {{ provenance.totalDocuments }} 份文档 ·
         <strong class="text-indigo-600 dark:text-indigo-400">{{ provenance.totalChunks.toLocaleString() }}</strong>
         条切片可检索
       </p>
@@ -219,7 +246,10 @@ onMounted(() => {
           </div>
 
           <!-- Controls row -->
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            class="grid gap-3 sm:grid-cols-2"
+            :class="auth.isGlobalAdmin ? 'lg:grid-cols-5' : 'lg:grid-cols-4'"
+          >
             <div>
               <label class="mb-1 block text-[11px] font-medium text-slate-500">检索模式</label>
               <div class="grid grid-cols-3 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800/80">
@@ -238,6 +268,21 @@ onMounted(() => {
                   {{ m }}
                 </button>
               </div>
+            </div>
+
+            <!-- GLOBAL_ADMIN ONLY: Tenant Workspace Scope Filter -->
+            <div v-if="auth.isGlobalAdmin">
+              <label class="mb-1 block text-[11px] font-medium text-slate-500">所属企业租户</label>
+              <select
+                v-model="form.workspaceId"
+                class="input-field !py-1.5 text-xs"
+                data-testid="knowledge-workspace-filter"
+              >
+                <option value="">全部企业租户</option>
+                <option v-for="ws in tenantWorkspaces" :key="ws.id" :value="ws.id">
+                  {{ ws.name }}
+                </option>
+              </select>
             </div>
 
             <div>
@@ -338,9 +383,10 @@ onMounted(() => {
                   #{{ idx + 1 }}
                 </span>
                 <span
-                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  v-if="auth.isGlobalAdmin || item.workspaceName"
+                  class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"
                 >
-                  {{ extractCompanyName({ title: item.documentTitle, fileName: item.fileName }) }}
+                  {{ item.workspaceName || extractCompanyName({ title: item.documentTitle, fileName: item.fileName }) }}
                 </span>
                 <p class="text-sm font-semibold text-slate-900 dark:text-white">
                   {{ item.documentTitle || item.fileName }}
@@ -414,7 +460,7 @@ onMounted(() => {
     <!-- TAB 2: Document Chunk Explorer -->
     <template v-else>
       <div class="grid gap-5 lg:grid-cols-12">
-        <!-- Document selector list with search & company filter -->
+        <!-- Document selector list -->
         <div class="card flex flex-col lg:col-span-4">
           <div class="space-y-2 border-b border-slate-200/80 p-3.5 dark:border-slate-800/80">
             <div class="flex items-center justify-between">
@@ -428,13 +474,17 @@ onMounted(() => {
                 v-model="docSearchFilter"
                 type="text"
                 class="input-field !py-1.5 pl-8 text-xs"
-                placeholder="筛选企业名称、文档标题或分类..."
+                :placeholder="auth.isGlobalAdmin ? '筛选企业租户、文档标题或分类...' : '筛选文档标题或分类...'"
               />
             </div>
-            <select v-model="docCompanyFilter" class="input-field !py-1.5 text-xs">
-              <option value="">全部企业来源 ({{ provenance.uniqueCompanies }})</option>
-              <option v-for="c in provenance.byCompany" :key="c.company" :value="c.company">
-                {{ c.company }} · {{ c.documentCount }}篇 ({{ c.chunkCount.toLocaleString() }}条)
+            <select
+              v-if="auth.isGlobalAdmin"
+              v-model="docWorkspaceFilter"
+              class="input-field !py-1.5 text-xs"
+            >
+              <option value="">全部企业租户 ({{ tenantWorkspaces.length }})</option>
+              <option v-for="ws in tenantWorkspaces" :key="ws.id" :value="ws.id">
+                {{ ws.name }} · {{ ws.documentCount ?? 0 }}篇 ({{ (ws.chunkCount ?? 0).toLocaleString() }}条)
               </option>
             </select>
           </div>
@@ -465,8 +515,11 @@ onMounted(() => {
               <FileText class="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5">
-                  <span class="shrink-0 rounded bg-indigo-50 px-1 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                    {{ extractCompanyName(doc) }}
+                  <span
+                    v-if="auth.isGlobalAdmin"
+                    class="shrink-0 rounded bg-violet-50 px-1 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
+                  >
+                    {{ doc.workspaceName || extractCompanyName(doc) }}
                   </span>
                   <p class="truncate text-xs font-semibold text-slate-900 dark:text-white">
                     {{ doc.title || doc.fileName }}
@@ -492,10 +545,10 @@ onMounted(() => {
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <span
-                  v-if="selectedDoc"
-                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  v-if="selectedDoc && auth.isGlobalAdmin"
+                  class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"
                 >
-                  {{ extractCompanyName(selectedDoc) }}
+                  {{ selectedDoc.workspaceName || extractCompanyName(selectedDoc) }}
                 </span>
                 <h3 class="truncate text-sm font-semibold text-slate-900 dark:text-white">
                   {{ selectedDoc?.title || '请选择左侧文档' }}

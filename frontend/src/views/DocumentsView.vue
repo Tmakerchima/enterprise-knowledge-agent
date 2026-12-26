@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   UploadCloud,
@@ -14,6 +14,7 @@ import {
   Search,
   FilterX
 } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
 import { useDocumentsStore } from '@/stores/documents'
 import { useToastStore } from '@/stores/toast'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -26,6 +27,7 @@ import {
 } from '@/utils/corpusMeta'
 
 const route = useRoute()
+const auth = useAuthStore()
 const docsStore = useDocumentsStore()
 const toast = useToastStore()
 
@@ -35,11 +37,14 @@ const pendingFile = ref<File | null>(null)
 const uploadForm = reactive({
   title: '',
   category: 'GENERAL',
-  accessLevel: 'ALL_EMPLOYEES' as AccessLevel
+  accessLevel: 'ALL_EMPLOYEES' as AccessLevel,
+  targetWorkspaceId: ''
 })
 
 const searchFilter = ref(typeof route.query.q === 'string' ? route.query.q : '')
-const companyFilter = ref(typeof route.query.company === 'string' ? route.query.company : '')
+const workspaceFilter = ref(
+  typeof route.query.workspaceId === 'string' ? route.query.workspaceId : ''
+)
 const categoryFilter = ref(typeof route.query.category === 'string' ? route.query.category : '')
 const statusFilter = ref('')
 const accessFilter = ref('')
@@ -52,10 +57,16 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md']
 
 const provenance = computed(() => summarizeCorpusProvenance(docsStore.documents))
 
+const tenantWorkspaces = computed(() =>
+  [...auth.workspaces].sort(
+    (a, b) => (b.documentCount ?? 0) - (a.documentCount ?? 0) || a.name.localeCompare(b.name)
+  )
+)
+
 const hasActiveFilters = computed(() =>
   Boolean(
     searchFilter.value.trim() ||
-      companyFilter.value ||
+      (auth.isGlobalAdmin && workspaceFilter.value) ||
       categoryFilter.value ||
       statusFilter.value ||
       accessFilter.value
@@ -65,16 +76,18 @@ const hasActiveFilters = computed(() =>
 const filteredDocuments = computed(() => {
   const q = searchFilter.value.trim().toLowerCase()
   return docsStore.documents.filter((doc) => {
-    const company = extractCompanyName(doc)
-    if (companyFilter.value && company !== companyFilter.value) return false
+    if (auth.isGlobalAdmin && workspaceFilter.value && doc.workspaceId !== workspaceFilter.value) {
+      return false
+    }
     if (categoryFilter.value && (doc.category || 'GENERAL') !== categoryFilter.value) return false
     if (statusFilter.value && doc.status !== statusFilter.value) return false
     if (accessFilter.value && doc.accessLevel !== accessFilter.value) return false
     if (!q) return true
+    const tenantName = doc.workspaceName || extractCompanyName(doc)
     return (
       (doc.title || '').toLowerCase().includes(q) ||
       doc.fileName.toLowerCase().includes(q) ||
-      company.toLowerCase().includes(q) ||
+      tenantName.toLowerCase().includes(q) ||
       (doc.category || '').toLowerCase().includes(q) ||
       categoryLabel(doc.category).toLowerCase().includes(q)
     )
@@ -85,9 +98,14 @@ const filteredChunkSum = computed(() =>
   filteredDocuments.value.reduce((sum, doc) => sum + (doc.chunkCount || 0), 0)
 )
 
+watch(workspaceFilter, (nextWs) => {
+  if (!auth.isGlobalAdmin) return
+  void docsStore.fetchDocuments({ workspaceId: nextWs || undefined }).catch(() => {})
+})
+
 function clearFilters() {
   searchFilter.value = ''
-  companyFilter.value = ''
+  workspaceFilter.value = ''
   categoryFilter.value = ''
   statusFilter.value = ''
   accessFilter.value = ''
@@ -127,7 +145,10 @@ async function submitUpload() {
       file: pendingFile.value,
       title: uploadForm.title.trim() || undefined,
       category: uploadForm.category.trim() || 'GENERAL',
-      accessLevel: uploadForm.accessLevel
+      accessLevel: uploadForm.accessLevel,
+      ...(auth.isGlobalAdmin && uploadForm.targetWorkspaceId
+        ? { targetWorkspaceId: uploadForm.targetWorkspaceId }
+        : {})
     })
     if (doc.deduplicated) {
       toast.info('检测到重复内容（SHA-256 去重）', `已复用现有文档：${doc.title}`)
@@ -177,8 +198,19 @@ async function openChunks(doc: DocumentItem) {
   }
 }
 
-onMounted(() => {
-  void docsStore.fetchDocuments().catch(() => {})
+async function refreshDocs() {
+  await docsStore
+    .fetchDocuments({
+      workspaceId: auth.isGlobalAdmin && workspaceFilter.value ? workspaceFilter.value : undefined
+    })
+    .catch(() => {})
+}
+
+onMounted(async () => {
+  if (auth.isGlobalAdmin) {
+    void auth.fetchWorkspaces()
+  }
+  await refreshDocs()
 })
 
 onUnmounted(() => {
@@ -242,7 +274,7 @@ onUnmounted(() => {
         <!-- Metadata fields -->
         <form class="flex flex-col justify-between gap-3 lg:col-span-7" @submit.prevent="submitUpload">
           <div class="grid gap-3 sm:grid-cols-2">
-            <div class="sm:col-span-2">
+            <div :class="auth.isGlobalAdmin ? '' : 'sm:col-span-2'">
               <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 文档标题（可选）
               </label>
@@ -252,6 +284,23 @@ onUnmounted(() => {
                 class="input-field"
                 placeholder="默认使用文件名作为文档标题"
               />
+            </div>
+
+            <!-- GLOBAL_ADMIN target tenant workspace selector -->
+            <div v-if="auth.isGlobalAdmin">
+              <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                目标企业工作区 (Target Tenant)
+              </label>
+              <select
+                v-model="uploadForm.targetWorkspaceId"
+                class="input-field"
+                data-testid="upload-target-workspace"
+              >
+                <option value="">默认当前平台工作区</option>
+                <option v-for="ws in tenantWorkspaces" :key="ws.id" :value="ws.id">
+                  {{ ws.name }}
+                </option>
+              </select>
             </div>
 
             <div>
@@ -319,14 +368,20 @@ onUnmounted(() => {
                 v-model="searchFilter"
                 type="text"
                 class="input-field !w-56 !py-1.5 pl-8 text-xs"
-                placeholder="搜索标题、企业名称、文件名..."
+                :placeholder="auth.isGlobalAdmin ? '搜索标题、所属租户、文件名...' : '搜索文档标题、分类、文件名...'"
               />
             </div>
 
-            <select v-model="companyFilter" class="input-field !w-44 !py-1.5 text-xs">
-              <option value="">全部企业来源 ({{ provenance.uniqueCompanies }})</option>
-              <option v-for="c in provenance.byCompany" :key="c.company" :value="c.company">
-                {{ c.company }} ({{ c.documentCount }})
+            <!-- GLOBAL_ADMIN ONLY: Tenant Workspace Dropdown -->
+            <select
+              v-if="auth.isGlobalAdmin"
+              v-model="workspaceFilter"
+              class="input-field !w-52 !py-1.5 text-xs"
+              data-testid="documents-workspace-filter"
+            >
+              <option value="">全部企业租户 ({{ tenantWorkspaces.length }})</option>
+              <option v-for="ws in tenantWorkspaces" :key="ws.id" :value="ws.id">
+                {{ ws.name }} ({{ ws.documentCount ?? 0 }})
               </option>
             </select>
 
@@ -369,7 +424,7 @@ onUnmounted(() => {
             type="button"
             class="btn-secondary !py-1.5 text-xs"
             :disabled="docsStore.loading"
-            @click="docsStore.fetchDocuments()"
+            @click="refreshDocs"
           >
             <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': docsStore.loading }" />
             刷新列表
@@ -423,7 +478,7 @@ onUnmounted(() => {
             class="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-[#141822]"
           >
             <tr>
-              <th class="px-5 py-3">文档名称与企业来源</th>
+              <th class="px-5 py-3">{{ auth.isGlobalAdmin ? '文档名称与所属企业租户' : '文档名称' }}</th>
               <th class="px-4 py-3">分类与密级</th>
               <th class="px-4 py-3">索引状态</th>
               <th class="px-4 py-3">切片数 / 大小</th>
@@ -448,9 +503,10 @@ onUnmounted(() => {
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span
-                        class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        v-if="auth.isGlobalAdmin"
+                        class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"
                       >
-                        {{ extractCompanyName(doc) }}
+                        {{ doc.workspaceName || extractCompanyName(doc) }}
                       </span>
                       <p class="font-semibold text-slate-900 dark:text-slate-100">{{ doc.title }}</p>
                     </div>
@@ -540,7 +596,7 @@ onUnmounted(() => {
               文档切片预览 · {{ docsStore.selectedDocument.title }}
             </h3>
             <p class="font-mono text-[11px] text-slate-500">
-              {{ extractCompanyName(docsStore.selectedDocument) }} · {{ docsStore.selectedDocument.fileName }} · 共 {{ docsStore.chunks.length.toLocaleString() }} 个切片
+              {{ docsStore.selectedDocument.workspaceName || extractCompanyName(docsStore.selectedDocument) }} · {{ docsStore.selectedDocument.fileName }} · 共 {{ docsStore.chunks.length.toLocaleString() }} 个切片
             </p>
           </div>
           <button type="button" class="btn-ghost !p-1" @click="docsStore.closeChunksModal()">

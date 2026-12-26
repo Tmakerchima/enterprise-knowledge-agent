@@ -18,6 +18,14 @@ describe('corpusMeta provenance utilities', () => {
   it('extracts normalized company names from bracketed headers, filenames, and StarLink demo policies', () => {
     expect(
       extractCompanyName({
+        workspaceName: 'Apple Inc.',
+        title: '商业行为准则',
+        fileName: 'policy.md'
+      })
+    ).toBe('Apple Inc.')
+
+    expect(
+      extractCompanyName({
         title: '[GitLab 官方企业手册] 差旅与费用报销制度',
         fileName: 'gitlab-travel-expense.md'
       })

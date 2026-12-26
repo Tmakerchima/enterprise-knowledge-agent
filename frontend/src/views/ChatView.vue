@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Plus,
@@ -18,7 +18,8 @@ import {
   BookOpen,
   GitBranch,
   Loader2,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Globe
 } from 'lucide-vue-next'
 import { useChatStore } from '@/stores/chat'
 import { useAuthStore } from '@/stores/auth'
@@ -45,7 +46,7 @@ const editingTitle = ref('')
 const approvalBusyId = ref<string | null>(null)
 const resumingRunId = ref<string | null>(null)
 
-const samplePrompts = [
+const GLOBAL_ADMIN_PROMPTS = [
   '公司的差旅住宿报销标准是多少？',
   'GitLab 官方手册中对远程办公和差旅报销有哪些规定？',
   'Google 商业行为准则对利益冲突和礼品收受有什么要求？',
@@ -53,6 +54,25 @@ const samplePrompts = [
   'Netflix 企业文化的核心原则和 Keeper Test 是什么？',
   '请帮我发布一条全员政策通知：2026年差旅报销标准已生效'
 ]
+
+const TENANT_PROMPTS = [
+  '公司的差旅住宿报销标准是多少？',
+  '员工年假、病假和考勤制度是怎样的？',
+  '产品售后质保期和 P1/P2/P3 SLA 响应时间是多少？',
+  '帮我计算普通员工在一线城市出差3晚的住宿和餐补预算',
+  '公司食堂每周三的菜单是什么？',
+  '请发布一条全员政策通知：2026年差旅报销标准已生效'
+]
+
+const samplePrompts = computed(() =>
+  auth.isGlobalAdmin ? GLOBAL_ADMIN_PROMPTS : TENANT_PROMPTS
+)
+
+const tenantWorkspaces = computed(() =>
+  [...auth.workspaces].sort(
+    (a, b) => (b.chunkCount ?? 0) - (a.chunkCount ?? 0) || a.name.localeCompare(b.name)
+  )
+)
 
 const retrievalModes: RetrievalMode[] = ['HYBRID', 'VECTOR', 'KEYWORD']
 
@@ -207,6 +227,9 @@ onMounted(async () => {
   if (!routeConvId && !chat.streaming) {
     chat.startNewChat()
   }
+  if (auth.isGlobalAdmin) {
+    void auth.fetchWorkspaces()
+  }
   await chat.fetchConversations().catch(() => {})
   if (routeConvId) {
     await chat.selectConversation(routeConvId).catch(() => {})
@@ -356,6 +379,25 @@ onMounted(async () => {
               <option :value="10">10</option>
             </select>
           </label>
+
+          <!-- GLOBAL_ADMIN ONLY: Optional Tenant Scope Selector -->
+          <label
+            v-if="auth.isGlobalAdmin"
+            class="flex items-center gap-1.5 text-xs text-violet-700 dark:text-violet-300"
+          >
+            <Globe class="h-3.5 w-3.5 shrink-0" />
+            <span class="hidden md:inline">检索范围</span>
+            <select
+              v-model="chat.selectedWorkspaceId"
+              class="max-w-[180px] rounded-md border border-violet-200 bg-violet-50/70 px-2 py-0.5 text-xs font-medium text-violet-900 dark:border-violet-500/35 dark:bg-violet-950/40 dark:text-violet-200"
+              data-testid="chat-workspace-scope"
+            >
+              <option value="">全部企业租户</option>
+              <option v-for="ws in tenantWorkspaces" :key="ws.id" :value="ws.id">
+                {{ ws.name }}
+              </option>
+            </select>
+          </label>
         </div>
 
         <div class="flex items-center gap-2">
@@ -415,7 +457,7 @@ onMounted(async () => {
             基于您所在工作区和部门权限实时检索企业政策文档，所有事实回答均附可验证引用来源；无法确认时将明确告知，绝不编造。
           </p>
 
-          <div class="mt-6 grid w-full gap-2.5 sm:grid-cols-2">
+          <div class="mt-6 grid w-full gap-2.5 sm:grid-cols-2" data-testid="sample-prompt-chips">
             <button
               v-for="sample in samplePrompts"
               :key="sample"

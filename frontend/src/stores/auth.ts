@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { configureApiAuth } from '@/api/client'
-import { authApi, healthApi } from '@/api/endpoints'
+import { authApi, healthApi, workspaceApi } from '@/api/endpoints'
 import { useChatStore } from '@/stores/chat'
 import { useDocumentsStore } from '@/stores/documents'
 import type {
@@ -21,15 +21,19 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(null)
   const user = ref<UserProfile | null>(null)
   const workspace = ref<WorkspaceSummary | null>(null)
+  const workspaces = ref<WorkspaceSummary[]>([])
   const demoStatus = ref<DemoStatusResponse | null>(null)
   const health = ref<HealthResponse | null>(null)
   const initialized = ref(false)
   const loading = ref(false)
 
   const isAuthenticated = computed(() => Boolean(token.value && user.value))
-  const isAdmin = computed(() => user.value?.role === 'ADMIN')
+  const isGlobalAdmin = computed(() => user.value?.role === 'GLOBAL_ADMIN')
+  const isAdmin = computed(
+    () => user.value?.role === 'ADMIN' || user.value?.role === 'GLOBAL_ADMIN'
+  )
   const isFinanceOrAdmin = computed(
-    () => user.value?.role === 'ADMIN' || user.value?.department === 'FINANCE'
+    () => isAdmin.value || user.value?.department === 'FINANCE'
   )
 
   function persistSession(
@@ -64,6 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearWorkspaceStores() {
+    workspaces.value = []
     useChatStore().reset()
     useDocumentsStore().reset()
   }
@@ -140,6 +145,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function fetchWorkspaces() {
+    try {
+      workspaces.value = await workspaceApi.listWorkspaces()
+      return workspaces.value
+    } catch {
+      return workspaces.value
+    }
+  }
+
   async function fetchDemoStatus() {
     try {
       demoStatus.value = await authApi.demoStatus()
@@ -164,17 +178,20 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     user,
     workspace,
+    workspaces,
     demoStatus,
     health,
     initialized,
     loading,
     isAuthenticated,
+    isGlobalAdmin,
     isAdmin,
     isFinanceOrAdmin,
     init,
     login,
     register,
     logout,
+    fetchWorkspaces,
     fetchDemoStatus,
     fetchHealth,
     persistSession

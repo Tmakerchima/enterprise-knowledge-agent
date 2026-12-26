@@ -224,6 +224,7 @@ onMounted(() => {
           >
             <tr>
               <th class="px-5 py-3">成员姓名 / 邮箱</th>
+              <th v-if="auth.isGlobalAdmin" class="px-4 py-3">所属工作区</th>
               <th class="px-4 py-3">系统角色</th>
               <th class="px-4 py-3">所属部门</th>
               <th class="px-4 py-3">账号状态</th>
@@ -244,14 +245,21 @@ onMounted(() => {
                 </p>
                 <p class="font-mono text-[11px] text-slate-500">{{ u.email }}</p>
               </td>
+              <td v-if="auth.isGlobalAdmin" class="px-4 py-3">
+                <span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {{ u.workspaceName || workspace?.name || '—' }}
+                </span>
+              </td>
               <td class="px-4 py-3">
                 <select
-                  v-if="auth.isAdmin && u.id !== auth.user?.id"
+                  v-if="auth.isAdmin && u.id !== auth.user?.id && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   :value="u.role"
-                  class="input-field !w-32 !py-1 text-xs"
+                  class="input-field !w-36 !py-1 text-xs"
                   :disabled="updatingUserId === u.id"
+                  data-testid="user-role-select"
                   @change="updateUserField(u, { role: ($event.target as HTMLSelectElement).value as Role })"
                 >
+                  <option v-if="auth.isGlobalAdmin" value="GLOBAL_ADMIN">GLOBAL_ADMIN</option>
                   <option value="ADMIN">ADMIN</option>
                   <option value="MEMBER">MEMBER</option>
                 </select>
@@ -259,7 +267,7 @@ onMounted(() => {
               </td>
               <td class="px-4 py-3">
                 <select
-                  v-if="auth.isAdmin"
+                  v-if="auth.isAdmin && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   :value="u.department"
                   class="input-field !w-36 !py-1 text-xs"
                   :disabled="updatingUserId === u.id"
@@ -279,7 +287,7 @@ onMounted(() => {
               </td>
               <td class="px-4 py-3">
                 <button
-                  v-if="auth.isAdmin && u.id !== auth.user?.id"
+                  v-if="auth.isAdmin && u.id !== auth.user?.id && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   type="button"
                   class="badge cursor-pointer"
                   :class="
@@ -465,9 +473,10 @@ onMounted(() => {
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">角色</label>
-              <select v-model="newUser.role" class="input-field">
+              <select v-model="newUser.role" class="input-field" data-testid="create-user-role-select">
                 <option value="MEMBER">MEMBER</option>
                 <option value="ADMIN">ADMIN</option>
+                <option v-if="auth.isGlobalAdmin" value="GLOBAL_ADMIN">GLOBAL_ADMIN</option>
               </select>
             </div>
             <div>

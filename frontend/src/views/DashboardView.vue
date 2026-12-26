@@ -14,7 +14,9 @@ import {
   RefreshCw,
   ShieldAlert,
   Building2,
-  Tags
+  Tags,
+  Globe,
+  ShieldCheck
 } from 'lucide-vue-next'
 import { adminApi, agentApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -43,6 +45,37 @@ const decidingId = ref<string | null>(null)
 
 const provenance = computed(() => summarizeCorpusProvenance(docsStore.documents))
 
+/**
+ * For GLOBAL_ADMIN: prefers real tenant workspaces from GET /api/v1/workspaces
+ * (sorted by chunkCount descending), falling back to document grouping if needed.
+ */
+const tenantDistribution = computed(() => {
+  if (auth.workspaces.length > 0) {
+    return [...auth.workspaces]
+      .filter((w) => (w.documentCount ?? 0) > 0 || (w.chunkCount ?? 0) > 0)
+      .map((w) => ({
+        id: w.id,
+        name: w.name,
+        documentCount: w.documentCount ?? 0,
+        chunkCount: w.chunkCount ?? 0,
+        userCount: w.userCount ?? w.memberCount ?? 0
+      }))
+      .sort((a, b) => b.chunkCount - a.chunkCount || b.documentCount - a.documentCount || a.name.localeCompare(b.name))
+  }
+  return provenance.value.byCompany.map((c) => ({
+    id: c.workspaceId || '',
+    name: c.company,
+    documentCount: c.documentCount,
+    chunkCount: c.chunkCount,
+    userCount: 0
+  }))
+})
+
+const enterpriseTenantCount = computed(() => {
+  if (tenantDistribution.value.length > 0) return tenantDistribution.value.length
+  return overview.value?.workspaceCount ?? provenance.value.uniqueCompanies
+})
+
 const totalChunksDisplay = computed(() => {
   const count = overview.value?.totalChunks ?? docsStore.stats.totalChunks
   return `${count.toLocaleString()} 条`
@@ -64,15 +97,14 @@ const kpiCards = computed(() => {
     {
       label: '已索引企业知识条目 (Chunks)',
       value: totalChunksDisplay.value,
-      sub:
-        provenance.value.uniqueCompanies > 0
-          ? `覆盖 ${provenance.value.uniqueCompanies} 家企业 · ${provenance.value.uniqueCategories} 个领域`
-          : '向量 + 关键词双索引',
+      sub: auth.isGlobalAdmin
+        ? `覆盖 ${enterpriseTenantCount.value} 家独立企业租户 · ${provenance.value.uniqueCategories} 个领域`
+        : `覆盖 ${provenance.value.uniqueCategories} 个业务知识领域`,
       icon: Layers,
       tone: 'text-violet-600 bg-violet-50 dark:text-violet-400 dark:bg-violet-500/15'
     },
     {
-      label: '活跃工作区成员',
+      label: auth.isGlobalAdmin ? '全平台活跃成员' : '活跃工作区成员',
       value: o ? String(o.totalUsers) : '—',
       sub: `当前角色：${auth.user?.role || 'MEMBER'}`,
       icon: Users,
@@ -104,15 +136,15 @@ const kpiCards = computed(() => {
 
 const recentDocuments = computed(() => docsStore.documents.slice(0, 8))
 
-function companySharePct(chunkCount: number): number {
-  const max = provenance.value.byCompany[0]?.chunkCount || 1
+function tenantSharePct(chunkCount: number): number {
+  const max = tenantDistribution.value[0]?.chunkCount || 1
   return Math.max(6, Math.round((chunkCount / max) * 100))
 }
 
 async function loadDashboard() {
   loading.value = true
   try {
-    await Promise.allSettled([
+    const tasks: Promise<unknown>[] = [
       docsStore.fetchDocuments(),
       adminApi
         .overview()
@@ -121,18 +153,24 @@ async function loadDashboard() {
         })
         .catch(() => {
           overview.value = null
-        }),
-      auth.isAdmin
-        ? agentApi
-            .listApprovals('PENDING')
-            .then((res) => {
-              pendingApprovals.value = res
-            })
-            .catch(() => {
-              pendingApprovals.value = []
-            })
-        : Promise.resolve()
-    ])
+        })
+    ]
+    if (auth.isGlobalAdmin) {
+      tasks.push(auth.fetchWorkspaces())
+    }
+    if (auth.isAdmin) {
+      tasks.push(
+        agentApi
+          .listApprovals('PENDING')
+          .then((res) => {
+            pendingApprovals.value = res
+          })
+          .catch(() => {
+            pendingApprovals.value = []
+          })
+      )
+    }
+    await Promise.allSettled(tasks)
   } finally {
     loading.value = false
   }
@@ -170,15 +208,52 @@ onMounted(() => {
 
 <template>
   <div class="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-    <!-- Top Welcome Banner -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">
-          欢迎回来，{{ auth.user?.fullName || '企业成员' }}
-        </h2>
-        <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          实时监控企业知识库索引进度、权威来源覆盖、检索性能与人工审批队列。
-        </p>
+    <!-- Scope Banner: Global Admin vs Isolated Single Tenant -->
+    <div
+      v-if="auth.isGlobalAdmin"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200/90 bg-gradient-to-r from-violet-50/90 via-white to-amber-50/70 px-4 py-3 dark:border-violet-500/30 dark:from-violet-950/35 dark:via-[#11141c] dark:to-amber-950/20"
+      data-testid="dashboard-global-banner"
+    >
+      <div class="flex items-center gap-3">
+        <div
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-600 to-amber-500 text-white shadow-subtle"
+        >
+          <Globe class="h-4.5 w-4.5" />
+        </div>
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900 dark:text-white">
+            全球管理员视图 · 覆盖 {{ enterpriseTenantCount }} 家独立企业租户
+          </h2>
+          <p class="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+            全平台跨租户只读与治理权限已激活：可按租户下钻管理文档、检索全平台知识库并审批敏感 Agent 操作。
+          </p>
+        </div>
+      </div>
+      <button type="button" class="btn-secondary text-xs" :disabled="loading" @click="loadDashboard">
+        <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
+        刷新指标
+      </button>
+    </div>
+
+    <div
+      v-else
+      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-4 py-3 shadow-subtle dark:border-slate-800/90 dark:bg-[#11141c]"
+      data-testid="dashboard-tenant-banner"
+    >
+      <div class="flex items-center gap-3">
+        <div
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400"
+        >
+          <ShieldCheck class="h-4.5 w-4.5" />
+        </div>
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900 dark:text-white">
+            {{ auth.workspace?.name || '企业工作区' }} · 单租户数据隔离空间
+          </h2>
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            欢迎回来，{{ auth.user?.fullName || '企业成员' }}。当前所有文档、检索与对话均严格隔离在本企业租户与您的 RBAC 权限内。
+          </p>
+        </div>
       </div>
       <button type="button" class="btn-secondary text-xs" :disabled="loading" @click="loadDashboard">
         <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
@@ -204,59 +279,64 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Dynamic Enterprise Knowledge Sources & Category Breakdown Card -->
+    <!-- GLOBAL_ADMIN ONLY: Multi-Tenant Enterprise Knowledge Distribution Card -->
     <div
-      v-if="provenance.totalDocuments > 0"
+      v-if="auth.isGlobalAdmin && tenantDistribution.length > 0"
       class="card overflow-hidden"
-      data-testid="corpus-provenance-card"
+      data-testid="global-tenant-distribution-card"
     >
       <div
         class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-5 py-3.5 dark:border-slate-800/80"
       >
         <div class="flex items-center gap-2">
-          <Building2 class="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <Building2 class="h-4 w-4 text-violet-600 dark:text-violet-400" />
           <div>
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">企业知识来源与分类分布</h3>
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">各企业租户知识分布</h3>
             <p class="text-xs text-slate-500 dark:text-slate-400">
-              实时统计自当前工作区已索引文档：共 {{ provenance.uniqueCompanies }} 个企业来源、{{ provenance.totalDocuments }} 份文档、{{ provenance.totalChunks.toLocaleString() }} 条知识切片
+              实时聚合自 {{ enterpriseTenantCount }} 家独立企业租户工作区：共 {{ provenance.totalDocuments }} 份文档、{{ provenance.totalChunks.toLocaleString() }} 条已索引知识切片
             </p>
           </div>
         </div>
         <RouterLink to="/documents" class="btn-ghost text-xs text-indigo-600 dark:text-indigo-400">
-          按来源浏览文档
+          按租户管理文档
           <ArrowRight class="h-3.5 w-3.5" />
         </RouterLink>
       </div>
 
       <div class="grid gap-6 p-5 lg:grid-cols-12">
-        <!-- By Company -->
+        <!-- By Tenant Workspace -->
         <div class="space-y-3 lg:col-span-7">
           <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            企业官方手册与制度来源 (按切片数排序)
+            独立企业租户工作区 (点击下钻该租户文档)
           </p>
           <div class="grid gap-2.5 sm:grid-cols-2">
             <RouterLink
-              v-for="item in provenance.byCompany"
-              :key="item.company"
-              :to="{ path: '/documents', query: { company: item.company } }"
-              class="group rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-all hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-[#0d1017] dark:hover:border-indigo-500/40 dark:hover:bg-indigo-500/10"
+              v-for="tenant in tenantDistribution"
+              :key="tenant.id || tenant.name"
+              :to="
+                tenant.id
+                  ? { path: '/documents', query: { workspaceId: tenant.id } }
+                  : { path: '/documents', query: { q: tenant.name } }
+              "
+              class="group rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-all hover:border-violet-400 hover:bg-violet-50/40 dark:border-slate-800 dark:bg-[#0d1017] dark:hover:border-violet-500/40 dark:hover:bg-violet-500/10"
             >
               <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-xs font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-slate-100 dark:group-hover:text-indigo-300">
-                  {{ item.company }}
+                <span class="truncate text-xs font-semibold text-slate-900 group-hover:text-violet-700 dark:text-slate-100 dark:group-hover:text-violet-300">
+                  {{ tenant.name }}
                 </span>
                 <span class="shrink-0 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                  {{ item.chunkCount.toLocaleString() }} 条
+                  {{ tenant.chunkCount.toLocaleString() }} 条
                 </span>
               </div>
               <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
                 <div
                   class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
-                  :style="{ width: `${companySharePct(item.chunkCount)}%` }"
+                  :style="{ width: `${tenantSharePct(tenant.chunkCount)}%` }"
                 />
               </div>
               <p class="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                {{ item.documentCount }} 份文档 · {{ item.readyCount }} 就绪
+                {{ tenant.documentCount }} 份文档
+                <template v-if="tenant.userCount > 0"> · {{ tenant.userCount }} 名成员</template>
               </p>
             </RouterLink>
           </div>
@@ -266,7 +346,7 @@ onMounted(() => {
         <div class="space-y-3 lg:col-span-5">
           <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             <Tags class="h-3.5 w-3.5" />
-            <span>业务知识领域分布</span>
+            <span>全平台业务知识领域分布</span>
           </div>
           <div class="flex flex-wrap gap-2">
             <RouterLink
@@ -282,6 +362,42 @@ onMounted(() => {
             </RouterLink>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- SINGLE TENANT: Own Company Category Distribution Only -->
+    <div
+      v-else-if="!auth.isGlobalAdmin && provenance.byCategory.length > 0"
+      class="card p-5"
+      data-testid="tenant-category-card"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <Tags class="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <div>
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">本公司知识库分类分布</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              {{ auth.workspace?.name || '当前企业工作区' }}共 {{ provenance.totalDocuments }} 份授权文档、{{ provenance.totalChunks.toLocaleString() }} 条已索引切片
+            </p>
+          </div>
+        </div>
+        <RouterLink to="/documents" class="btn-ghost text-xs text-indigo-600 dark:text-indigo-400">
+          浏览全部文档
+          <ArrowRight class="h-3.5 w-3.5" />
+        </RouterLink>
+      </div>
+      <div class="mt-3.5 flex flex-wrap gap-2">
+        <RouterLink
+          v-for="cat in provenance.byCategory"
+          :key="cat.category"
+          :to="{ path: '/documents', query: { category: cat.category } }"
+          class="inline-flex items-center gap-2 rounded-lg border border-slate-200/90 bg-slate-50/70 px-3 py-1.5 text-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-[#141822] dark:hover:border-indigo-500/40"
+        >
+          <span class="font-medium text-slate-800 dark:text-slate-200">{{ cat.label }}</span>
+          <span class="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            {{ cat.documentCount }}篇 · {{ cat.chunkCount.toLocaleString() }}条
+          </span>
+        </RouterLink>
       </div>
     </div>
 
@@ -325,9 +441,10 @@ onMounted(() => {
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <span
-                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                  v-if="auth.isGlobalAdmin"
+                  class="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-500/15 dark:text-violet-300"
                 >
-                  {{ extractCompanyName(doc) }}
+                  {{ doc.workspaceName || extractCompanyName(doc) }}
                 </span>
                 <p class="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
                   {{ doc.title || doc.fileName }}

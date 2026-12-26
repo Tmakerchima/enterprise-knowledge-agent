@@ -170,8 +170,9 @@ function formatJson(raw?: string | null): string {
         <div class="mt-2 flex flex-wrap items-center gap-1.5">
           <span
             class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+            data-testid="citation-workspace-badge"
           >
-            {{ extractCompanyName({ title: cit.documentTitle, fileName: cit.fileName }) }}
+            {{ cit.workspaceName || extractCompanyName({ title: cit.documentTitle, fileName: cit.fileName }) }}
           </span>
           <span
             v-if="cit.sectionTitle"

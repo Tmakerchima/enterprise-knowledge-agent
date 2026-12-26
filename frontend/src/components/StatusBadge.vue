@@ -24,7 +24,13 @@ const label = computed(() => {
     case 'approval':
       return v === 'PENDING' ? '待审批' : v === 'APPROVED' ? '已批准' : v === 'REJECTED' ? '已拒绝' : v
     case 'role':
-      return v === 'ADMIN' ? '管理员 ADMIN' : v === 'MEMBER' ? '成员 MEMBER' : v
+      return v === 'GLOBAL_ADMIN'
+        ? '全球管理员 GLOBAL_ADMIN'
+        : v === 'ADMIN'
+          ? '管理员 ADMIN'
+          : v === 'MEMBER'
+            ? '成员 MEMBER'
+            : v
     case 'mode':
       return v === 'HYBRID' ? 'Hybrid 混合' : v === 'VECTOR' ? 'Vector 向量' : v === 'KEYWORD' ? 'Keyword 关键词' : v
     default:
@@ -57,6 +63,7 @@ const colorClasses = computed(() => {
     return 'bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/25'
   }
   if (props.kind === 'role') {
+    if (v === 'GLOBAL_ADMIN') return 'bg-gradient-to-r from-violet-50 to-amber-50 text-violet-800 ring-violet-500/30 dark:from-violet-500/20 dark:to-amber-500/15 dark:text-amber-200 dark:ring-violet-400/35'
     if (v === 'ADMIN') return 'bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/25'
     return 'bg-slate-100 text-slate-700 ring-slate-500/15 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700'
   }

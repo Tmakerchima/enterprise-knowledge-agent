@@ -1,4 +1,4 @@
-export type Role = 'ADMIN' | 'MEMBER'
+export type Role = 'GLOBAL_ADMIN' | 'ADMIN' | 'MEMBER'
 
 export type Department =
   | 'GENERAL'
@@ -56,6 +56,7 @@ export interface HealthResponse {
 export interface UserProfile {
   id: string
   workspaceId: string
+  workspaceName?: string
   email: string
   fullName: string
   role: Role
@@ -70,7 +71,9 @@ export interface WorkspaceSummary {
   slug?: string
   plan?: string
   memberCount?: number
+  userCount?: number
   documentCount?: number
+  chunkCount?: number
   createdAt?: string
 }
 
@@ -132,6 +135,7 @@ export interface UpdateWorkspaceUserRequest {
 export interface DocumentItem {
   id: string
   workspaceId?: string
+  workspaceName?: string
   title: string
   fileName: string
   fileType?: string
@@ -170,11 +174,14 @@ export interface SearchRequest {
   topK: number
   category?: string | null
   accessLevel?: AccessLevel | null
+  workspaceId?: string | null
 }
 
 export interface SearchResultItem {
   chunkId: string
   documentId: string
+  workspaceId?: string
+  workspaceName?: string
   documentTitle: string
   fileName: string
   accessLevel: AccessLevel
@@ -203,6 +210,8 @@ export interface Citation {
   index: number
   chunkId?: string
   documentId?: string
+  workspaceId?: string
+  workspaceName?: string
   documentTitle: string
   fileName: string
   pageNumber?: number | null
@@ -322,6 +331,7 @@ export interface ChatAskRequest {
   retrievalMode?: RetrievalMode
   topK?: number
   idempotencyKey?: string | null
+  workspaceId?: string | null
 }
 
 export interface ChatAskResponse {
@@ -351,6 +361,8 @@ export interface AdminOverview {
   avgRetrievalLatencyMs: number
   totalTokens: number
   estimatedCostUsd: number
+  workspaceCount?: number
+  globalScope?: boolean
 }
 
 export interface RetrievalLogItem {

@@ -59,6 +59,7 @@ export const authApi = {
 
 export const workspaceApi = {
   getWorkspace: () => apiRequest<WorkspaceSummary>('/workspace'),
+  listWorkspaces: () => apiRequest<WorkspaceSummary[]>('/workspaces'),
   listUsers: () => apiRequest<UserProfile[]>('/workspace/users'),
   createUser: (body: CreateWorkspaceUserRequest) =>
     apiRequest<UserProfile>('/workspace/users', {
@@ -73,12 +74,19 @@ export const workspaceApi = {
 }
 
 export const documentsApi = {
-  list: (params?: { status?: string; category?: string; accessLevel?: string; q?: string }) => {
+  list: (params?: {
+    status?: string
+    category?: string
+    accessLevel?: string
+    q?: string
+    workspaceId?: string
+  }) => {
     const query = new URLSearchParams()
     if (params?.status) query.set('status', params.status)
     if (params?.category) query.set('category', params.category)
     if (params?.accessLevel) query.set('accessLevel', params.accessLevel)
     if (params?.q) query.set('q', params.q)
+    if (params?.workspaceId) query.set('workspaceId', params.workspaceId)
     const qs = query.toString()
     return apiRequest<DocumentItem[]>(qs ? `/documents?${qs}` : '/documents')
   },
@@ -89,6 +97,7 @@ export const documentsApi = {
     title?: string
     category?: string
     accessLevel: AccessLevel
+    targetWorkspaceId?: string
     idempotencyKey?: string
   }) => {
     const formData = new FormData()
@@ -96,6 +105,9 @@ export const documentsApi = {
     if (params.title?.trim()) formData.append('title', params.title.trim())
     if (params.category?.trim()) formData.append('category', params.category.trim())
     formData.append('accessLevel', params.accessLevel)
+    if (params.targetWorkspaceId?.trim()) {
+      formData.append('targetWorkspaceId', params.targetWorkspaceId.trim())
+    }
 
     const headers: Record<string, string> = {}
     if (params.idempotencyKey) {
@@ -119,17 +131,22 @@ export const documentsApi = {
 }
 
 export const knowledgeApi = {
-  search: (body: SearchRequest) =>
-    apiRequest<SearchResponse>('/knowledge/search', {
+  search: (body: SearchRequest) => {
+    const payload: Record<string, unknown> = {
+      query: body.query,
+      mode: body.mode,
+      topK: body.topK,
+      category: body.category?.trim() ? body.category.trim() : null,
+      accessLevel: body.accessLevel || null
+    }
+    if (body.workspaceId?.trim()) {
+      payload.workspaceId = body.workspaceId.trim()
+    }
+    return apiRequest<SearchResponse>('/knowledge/search', {
       method: 'POST',
-      body: {
-        query: body.query,
-        mode: body.mode,
-        topK: body.topK,
-        category: body.category?.trim() ? body.category.trim() : null,
-        accessLevel: body.accessLevel || null
-      }
+      body: payload
     })
+  }
 }
 
 export const conversationsApi = {
@@ -152,11 +169,25 @@ export const conversationsApi = {
     })
 }
 
+function buildChatPayload(body: ChatAskRequest): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    conversationId: body.conversationId ?? null,
+    message: body.message,
+    retrievalMode: body.retrievalMode,
+    topK: body.topK,
+    idempotencyKey: body.idempotencyKey ?? null
+  }
+  if (body.workspaceId?.trim()) {
+    payload.workspaceId = body.workspaceId.trim()
+  }
+  return payload
+}
+
 export const chatApi = {
   ask: (body: ChatAskRequest, idempotencyKey?: string) =>
     apiRequest<ChatAskResponse>('/chat/ask', {
       method: 'POST',
-      body,
+      body: buildChatPayload(body),
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
     }),
   stream: (
@@ -164,7 +195,7 @@ export const chatApi = {
     handlers: StreamHandlers,
     options?: { signal?: AbortSignal; idempotencyKey?: string }
   ) =>
-    streamSsePost('/chat/stream', body, handlers, {
+    streamSsePost('/chat/stream', buildChatPayload(body), handlers, {
       signal: options?.signal,
       headers: options?.idempotencyKey
         ? { 'Idempotency-Key': options.idempotencyKey }

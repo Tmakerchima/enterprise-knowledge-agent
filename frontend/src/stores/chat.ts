@@ -27,6 +27,7 @@ export const useChatStore = defineStore('chat', () => {
   const currentStepMessage = ref<string | null>(null)
   const retrievalMode = ref<RetrievalMode>('HYBRID')
   const topK = ref(5)
+  const selectedWorkspaceId = ref<string>('')
 
   const activeCitations = ref<Citation[]>([])
   const activeTraceSteps = ref<AgentStepTrace[]>([])
@@ -266,7 +267,8 @@ export const useChatStore = defineStore('chat', () => {
           message: content,
           retrievalMode: retrievalMode.value,
           topK: topK.value,
-          idempotencyKey
+          idempotencyKey,
+          ...(selectedWorkspaceId.value ? { workspaceId: selectedWorkspaceId.value } : {})
         },
         {
           onEvent(eventName, data) {
@@ -486,6 +488,7 @@ export const useChatStore = defineStore('chat', () => {
     conversations.value = []
     conversationsLoading.value = false
     messagesLoading.value = false
+    selectedWorkspaceId.value = ''
   }
 
   return {
@@ -500,6 +503,7 @@ export const useChatStore = defineStore('chat', () => {
     currentStepMessage,
     retrievalMode,
     topK,
+    selectedWorkspaceId,
     activeCitations,
     activeTraceSteps,
     activeRunMeta,

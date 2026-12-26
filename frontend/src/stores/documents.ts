@@ -20,6 +20,7 @@ export const useDocumentsStore = defineStore('documents', () => {
   const selectedDocument = ref<DocumentItem | null>(null)
   const chunks = ref<DocumentChunk[]>([])
   const chunksLoading = ref(false)
+  const activeWorkspaceId = ref<string | undefined>(undefined)
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -50,7 +51,7 @@ export const useDocumentsStore = defineStore('documents', () => {
   function syncPolling() {
     if (hasProcessingDocuments.value && !pollTimer) {
       pollTimer = setInterval(() => {
-        void fetchDocuments({ silent: true })
+        void fetchDocuments({ silent: true, workspaceId: activeWorkspaceId.value })
       }, 2500)
     } else if (!hasProcessingDocuments.value && pollTimer) {
       stopPolling()
@@ -64,11 +65,14 @@ export const useDocumentsStore = defineStore('documents', () => {
     }
   }
 
-  async function fetchDocuments(options: { silent?: boolean } = {}) {
+  async function fetchDocuments(options: { silent?: boolean; workspaceId?: string } = {}) {
     if (!options.silent) loading.value = true
     error.value = null
+    activeWorkspaceId.value = options.workspaceId || undefined
     try {
-      documents.value = await documentsApi.list()
+      documents.value = await documentsApi.list(
+        options.workspaceId ? { workspaceId: options.workspaceId } : undefined
+      )
       syncPolling()
       return documents.value
     } catch (err) {
@@ -84,6 +88,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     title?: string
     category?: string
     accessLevel: AccessLevel
+    targetWorkspaceId?: string
   }) {
     uploading.value = true
     error.value = null
@@ -150,6 +155,7 @@ export const useDocumentsStore = defineStore('documents', () => {
     documents.value = []
     selectedDocument.value = null
     chunks.value = []
+    activeWorkspaceId.value = undefined
     error.value = null
     loading.value = false
     uploading.value = false

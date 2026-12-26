@@ -16,7 +16,9 @@ import {
   Menu,
   X,
   Sparkles,
-  Activity
+  Activity,
+  Globe,
+  Building2
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
@@ -151,11 +153,13 @@ onMounted(() => {
               {{ auth.user.fullName }}
             </p>
             <span
-              class="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
               :class="
-                auth.user.role === 'ADMIN'
-                  ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
-                  : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                auth.isGlobalAdmin
+                  ? 'bg-gradient-to-r from-violet-100 to-amber-100 text-violet-800 dark:from-violet-500/25 dark:to-amber-500/20 dark:text-amber-200'
+                  : auth.user.role === 'ADMIN'
+                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+                    : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
               "
             >
               {{ auth.user.role }}
@@ -164,6 +168,24 @@ onMounted(() => {
           <p class="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
             {{ departmentLabel(auth.user.department) }} · {{ auth.user.email }}
           </p>
+          <div class="mt-1.5">
+            <span
+              v-if="auth.isGlobalAdmin"
+              class="inline-flex items-center gap-1 rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 ring-1 ring-inset ring-violet-500/25 dark:bg-violet-500/15 dark:text-violet-300"
+              data-testid="scope-pill-global"
+            >
+              <Globe class="h-3 w-3" />
+              全球管理员 · 全租户视角
+            </span>
+            <span
+              v-else
+              class="inline-flex items-center gap-1 rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+              data-testid="scope-pill-tenant"
+            >
+              <Building2 class="h-3 w-3" />
+              独立企业租户
+            </span>
+          </div>
         </div>
 
         <div class="flex items-center gap-1" :class="collapsed ? 'flex-col' : 'justify-between'">
@@ -215,6 +237,22 @@ onMounted(() => {
         </div>
 
         <div class="flex items-center gap-2.5">
+          <!-- Scope indicator pill -->
+          <div
+            v-if="auth.isGlobalAdmin"
+            class="hidden items-center gap-1.5 rounded-full border border-violet-300/80 bg-gradient-to-r from-violet-50 to-amber-50 px-3 py-1 text-[11px] font-semibold text-violet-800 dark:border-violet-500/35 dark:from-violet-500/15 dark:to-amber-500/10 dark:text-amber-200 sm:flex"
+          >
+            <Globe class="h-3.5 w-3.5 text-violet-600 dark:text-violet-300" />
+            <span>全球管理员 · 全租户视角</span>
+          </div>
+          <div
+            v-else
+            class="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-800 dark:bg-[#141822] dark:text-slate-300 sm:flex"
+          >
+            <Building2 class="h-3.5 w-3.5 text-slate-400" />
+            <span class="max-w-[160px] truncate">{{ auth.workspace?.name || '独立企业租户' }}</span>
+          </div>
+
           <!-- Live Backend Health Pill -->
           <div
             class="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs dark:border-slate-800 dark:bg-[#141822] md:flex"

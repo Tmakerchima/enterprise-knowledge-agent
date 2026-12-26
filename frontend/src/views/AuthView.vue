@@ -12,7 +12,8 @@ import {
   Info,
   Sun,
   Moon,
-  CloudCog
+  CloudCog,
+  Globe
 } from 'lucide-vue-next'
 import { healthApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -550,21 +551,42 @@ onUnmounted(() => {
             v-for="acc in auth.demoStatus.accounts"
             :key="acc.email"
             type="button"
-            class="flex w-full items-center justify-between rounded-lg border border-indigo-200/80 bg-white/90 px-3 py-2 text-left text-xs transition-colors hover:border-indigo-400 hover:bg-white dark:border-indigo-500/25 dark:bg-[#141822] dark:hover:border-indigo-400"
+            class="flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all"
+            :class="
+              acc.role === 'GLOBAL_ADMIN'
+                ? 'border-violet-300/90 bg-gradient-to-r from-violet-50/90 via-white to-amber-50/80 shadow-subtle hover:border-violet-500 dark:border-violet-500/40 dark:from-violet-950/50 dark:via-[#141822] dark:to-amber-950/30 dark:hover:border-violet-400'
+                : 'border-indigo-200/80 bg-white/90 hover:border-indigo-400 hover:bg-white dark:border-indigo-500/25 dark:bg-[#141822] dark:hover:border-indigo-400'
+            "
+            :data-testid="`demo-account-${acc.role.toLowerCase()}`"
             @click="selectDemoEmail(acc.email)"
           >
             <div class="min-w-0">
-              <p class="truncate font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
-                {{ acc.email }}
-              </p>
-              <p class="text-[10px] text-slate-500 dark:text-slate-400">
+              <div class="flex items-center gap-1.5">
+                <Globe
+                  v-if="acc.role === 'GLOBAL_ADMIN'"
+                  class="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-amber-300"
+                />
+                <p class="truncate font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                  {{ acc.email }}
+                </p>
+              </div>
+              <p class="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                 {{ acc.displayName || departmentLabel(acc.department) }}
               </p>
             </div>
             <span
-              class="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+              class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              :class="
+                acc.role === 'GLOBAL_ADMIN'
+                  ? 'bg-gradient-to-r from-violet-600 to-amber-600 text-white dark:from-violet-500 dark:to-amber-500'
+                  : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+              "
             >
-              {{ acc.role }} · {{ acc.department }}
+              {{
+                acc.role === 'GLOBAL_ADMIN'
+                  ? 'GLOBAL_ADMIN · 全平台 12 家企业'
+                  : `${acc.role} · ${acc.department}`
+              }}
             </span>
           </button>
         </div>
