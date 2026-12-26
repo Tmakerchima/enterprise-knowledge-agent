@@ -150,25 +150,58 @@ Copy [`.env.example`](.env.example) for local use. **Never commit real API keys,
 
 ---
 
-## Deployment Guides (Render / Railway + Vercel)
+## Real Enterprise Knowledge Corpus (48 Official Handbooks · 2,500+ Chunks)
 
-- **Backend -> Render (Blueprint)**: Uses root [`render.yaml`](render.yaml) (PostgreSQL 16 + Docker Web Service `backend/Dockerfile`, Free tier 512 MB tuned, `/api/health` healthcheck). Full instructions in **[`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md)**.
-- **Backend -> Railway**: Uses root [`railway.json`](railway.json) (`DOCKERFILE` builder -> `backend/Dockerfile`, repo-root build context `.`, `/api/health` healthcheck). Full instructions in **[`docs/DEPLOYMENT_RAILWAY.md`](docs/DEPLOYMENT_RAILWAY.md)**.
-- **Frontend -> Vercel (Live)**: Uses [`frontend/vercel.json`](frontend/vercel.json) (SPA fallback `/(.*) -> /index.html` + security headers) — deployed at `https://enterprise-knowledge-agent-beryl.vercel.app` and bound to custom domain **`https://knowledge.tmakerchima.cn`** (DNS `CNAME` recommendation only — no automated DNS changes). Full instructions in **[`docs/DEPLOYMENT_VERCEL.md`](docs/DEPLOYMENT_VERCEL.md)**.
+In addition to the 5 built-in bilingual policy documents in [`demo-docs/`](demo-docs/) (48 chunks), this repository includes a curated, 100% authentic public enterprise corpus in [`corpus/enterprise-public/`](corpus/enterprise-public/) indexed by [`corpus/manifest.json`](corpus/manifest.json) — **48 official corporate handbooks, engineering guides, and business conduct policies** from **11 world-famous companies** totaling **2,503 chunks** (**2,551 chunks** combined with `demo-docs/`):
+
+| Company | Official Source & Public License | Docs | Chunks | Representative Topics |
+| :--- | :--- | :---: | :---: | :--- |
+| **GitLab Inc.** | Official Team Handbook (`CC BY-SA 4.0`) | 19 | 992 | Values, All-Remote, Travel & Expenses, PTO, Onboarding, Benefits, Security, Procurement, Legal/AI Governance |
+| **GitHub Inc.** | Public Policies (`CC BY 4.0`) | 5 | 284 | Anti-Bribery & Gifts, Acceptable Use, SIRT Security, Privacy Statement, Corporate ToS |
+| **Microsoft Corporation** | Engineering Playbook (`MIT`) | 5 | 263 | Code Reviews, Threat Modeling, CI/CD, Automated Testing, Agile & Observability |
+| **Google LLC** | Official Code of Conduct + Eng Practices (`CC BY 3.0`) | 3 | 251 | Business Conduct, CL Developer Guide, Code Reviewer Guide |
+| **PostHog Inc.** | Public Company Handbook (`MIT`) | 5 | 224 | Spending Money & Travel, Compensation & Equity, Onboarding/Time Off, Engineering & Security |
+| **Basecamp / 37signals** | Official Employee Handbook (`CC BY 4.0`) | 4 | 206 | Benefits & Vacations, How We Work & IT, Career Titles, Customer Support Standards |
+| **Apple Inc.** | Official Business Conduct Policy (Feb 2026 PDF) | 2 | 127 | Workplace/AI/IP, Conflicts of Interest, Gifts & Anti-Bribery |
+| **Atlassian Corporation** | Incident Management Handbook | 1 | 53 | Incident Response Roles, Severity & Blameless Postmortems |
+| **Amazon.com Inc.** | Official Public Corporate Policies | 2 | 37 | 16 Leadership Principles, Code of Business Conduct & Ethics |
+| **Netflix Inc.** | Official Culture Memo | 1 | 35 | Dream Team, People over Process, Keeper Test |
+| **Stripe Inc.** | Official Security & Compliance Docs | 1 | 31 | PCI-DSS, TLS/Encryption & Compliance Controls |
+| **Total (`corpus/manifest.json`)** | **RBAC: 37 `ALL_EMPLOYEES` · 7 `FINANCE` · 4 `ADMIN_ONLY`** | **48** | **2,503** | **0.98 MB cleaned Markdown · exact official source attribution** |
+
+### Bulk Ingestion via Idempotent Python Uploader
+
+```bash
+python scripts/ingest_corpus.py \
+  --api-base https://<your-backend-host> \
+  --email admin@starlinktech.demo \
+  --password "<ADMIN_PASSWORD>" \
+  --manifest corpus/manifest.json \
+  --concurrency 2
+```
+
+The script deduplicates by content hash/title, sends deterministic `Idempotency-Key` headers, retries transient `502`/`503`/`504` responses, polls each document to `READY`, and prints final `/api/v1/admin/overview` document and chunk totals.
+
+---
+
+## Live Cloud Deployment & Guides (Render + Vercel / Railway)
+
+- **Live Production Frontend (Vercel)**: **[`https://knowledge.tmakerchima.cn`](https://knowledge.tmakerchima.cn)** (alias `https://enterprise-knowledge-agent-beryl.vercel.app`) — uses [`frontend/vercel.json`](frontend/vercel.json) SPA fallback & security headers. Guide: **[`docs/DEPLOYMENT_VERCEL.md`](docs/DEPLOYMENT_VERCEL.md)**.
+- **Live Production Backend (Render Blueprint + PostgreSQL 16 native `pgvector`)**: `https://enterprise-knowledge-backend-yj4u.onrender.com` (`/api/health` active in `pgvector` mode) — uses root [`render.yaml`](render.yaml) (`backend/Dockerfile`, 512 MB Free tier JVM tuned). Guide: **[`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md)**.
+- **Alternative Backend Deployment (Railway)**: Uses root [`railway.json`](railway.json) (`DOCKERFILE` builder -> `backend/Dockerfile`, repo-root build context `.`, `/api/health` healthcheck). Guide: **[`docs/DEPLOYMENT_RAILWAY.md`](docs/DEPLOYMENT_RAILWAY.md)**.
 
 ---
 
 ## Verification & Honest RAG Evaluation Summary
 
-All automated tests, security audits, and live full-stack E2E checks passed cleanly. Full per-case metrics, methodology, and disclosures are documented in **[`docs/EVALUATION_REPORT.md`](docs/EVALUATION_REPORT.md)**.
+All automated tests, security audits, and live cloud full-stack E2E checks passed cleanly. Full per-case metrics, methodology, and disclosures are documented in **[`docs/EVALUATION_REPORT.md`](docs/EVALUATION_REPORT.md)**.
 
 | Suite / Benchmark | Result | Details |
 | :--- | :---: | :--- |
-| Backend Maven Tests (`mvn test -B`) | **14 / 14 PASS** | 6 test suites (Auth/Tenant, Document/RBAC, Agent Engineering, OpenAI Client Mock HTTP, Retrieval/Admin, RAG Eval) |
-| Frontend Vitest + Build (`npm test`, `npm run build`) | **20 / 20 PASS** | 5 test suites, `vue-tsc --noEmit` 0 errors, Vite production build `2.20s` |
-| 18-Case RAG & Security Benchmark (`eval/eval-dataset.json`) | **18 / 18 PASS** | `groundedAccuracy=100%`, `citationAccuracy=100%`, `unanswerableRefusalRate=100%`, `rbacLeakCount=0`, `crossTenantLeakCount=0` *(executed with `AI_PROVIDER=local-test`)* |
-| Live Full-Stack HTTP E2E | **14 / 14 PASS** | Health, auth, upload/dedup, Hybrid/Vector/Keyword search, SSE stream, refusal, calculator tool, RBAC, cross-tenant, approval gate + bypass block |
-| Live Browser UI Audit (Headless Chrome, 8 Views) | **0 Errors** | 0 console errors, 0 page errors, 0 failed network requests |
+| Backend Maven Tests (`mvn test -B`) | **18 / 18 PASS** | 8 test suites (Auth/Tenant, Document/RBAC, Agent Engineering, OpenAI Client Mock HTTP, Retrieval/Admin, `PgVectorStore` batch/flush unit tests, 2,400-chunk scale benchmark, 18-case RAG Eval) |
+| Frontend Vitest + Build (`npm test`, `npm run build`) | **23 / 23 PASS** | 6 test suites, `vue-tsc --noEmit` 0 errors, Vite production build clean |
+| 18-Case RAG & Security Benchmark (`eval/eval-dataset.json`) | **18 / 18 PASS** | Verified both locally AND live on Render PostgreSQL 16 native `pgvector`: `groundedAccuracy=100%`, `citationAccuracy=100%`, `unanswerableRefusalRate=100%`, `rbacLeakCount=0`, `crossTenantLeakCount=0` *(executed with `AI_PROVIDER=local-test`)* |
+| Live Cloud E2E & Browser UI Audit (`https://knowledge.tmakerchima.cn`) | **0 Errors** | Verified live HTTPS TLS, Render CORS, native `pgvector` `VECTOR`/`HYBRID`/`KEYWORD`, SSE streaming, refusal, RBAC, approval gate, and Headless Chrome across views with 0 console/page/network errors |
 
 ### Running Tests Locally
 
@@ -191,6 +224,7 @@ npm run build
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — 5 Mermaid diagrams, 12-table schema, Agent compliance matrix, and canonical REST + SSE API contract
 - [`PROJECT_PLAN.md`](PROJECT_PLAN.md) — 6-milestone architecture & delivery roadmap
 - [`TASKS.md`](TASKS.md) — Milestone completion checklist
+- [`corpus/manifest.json`](corpus/manifest.json) — Metadata manifest for the 48 official public enterprise handbooks (2,503 chunks)
 - [`docs/EVALUATION_REPORT.md`](docs/EVALUATION_REPORT.md) — Quantitative 18-case RAG evaluation report, security audit fixes & environment disclosures
 - [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) — Step-by-step interactive walkthrough with seeded StarLink Tech corpus
 - [`docs/DEPLOYMENT_RENDER.md`](docs/DEPLOYMENT_RENDER.md) — Render Blueprint (`render.yaml`) backend + PostgreSQL 16 deployment guide
@@ -201,6 +235,6 @@ npm run build
 
 ## Known Limitations & Roadmap
 
-- **Live External LLM Benchmark Pending API Key**: The 18-case RAG benchmark has been verified end-to-end using `AI_PROVIDER=local-test` (and the OpenAI-compatible HTTP client verified via local HTTP mock tests). Re-run `GET /api/v1/admin/evaluation` with a live `AI_API_KEY` to benchmark your chosen production model (`gpt-4o-mini`, DeepSeek, Qwen, etc.).
-- **Cloud Deployment & Docker Image Build Pending Target Credentials / Docker Engine**: Railway, Vercel, DNS records, and `docker build` were not executed from this local machine due to absent cloud credentials and Docker CLI; all manifests and guides are verified and ready to deploy.
+- **Live External LLM Evaluation Pending User API Key**: Both local CI and the live Render deployment currently run `AI_PROVIDER=local-test` (`aiConfigured: false`) so visitors can explore the full RAG/Agent platform without paid token billing. Switch `AI_PROVIDER=openai` + `AI_API_KEY` in Render Environment and call `GET /api/v1/admin/evaluation` to benchmark any OpenAI-compatible model (`gpt-4o-mini`, DeepSeek, Qwen, OpenRouter).
+- **Render Free Tier Cold Starts**: Free Render web services sleep after 15 minutes of inactivity (~30–60s cold start on first wake). Upgrading to a paid Render/Railway instance eliminates cold starts and database TTL limits.
 - **Future Enhancements**: Dedicated cross-encoder API reranker (Cohere/BGE), Redis distributed cache & rate limiting, S3/R2 object storage for uploaded binaries, enterprise SSO (OIDC/SAML), and scheduled incremental knowledge connectors (Confluence/Notion/Feishu).
