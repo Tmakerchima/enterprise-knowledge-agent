@@ -113,6 +113,18 @@ class GlobalAdminAndMultiTenantSplitTest {
         int movedSecondRun = seeder.rehomeThirdPartyEnterpriseDocs(starlink.getId());
         assertThat(movedSecondRun).isZero();
 
+        // Duplicate-handling branch inside TransactionTemplate: re-inserting an identical GitLab doc into StarLink
+        // and calling rehomeThirdPartyEnterpriseDocs cleanly deletes the duplicate without TransactionRequiredException!
+        Document dupGitlab = documentService.createAndIngestSynchronously(
+                starlink.getId(), starlinkAdmin.getId(),
+                "02-gitlab-all-remote-guide.md",
+                "[GitLab] 全远程办公与手册优先制度指南 (All-Remote Guide)",
+                DocumentAccessLevel.ALL_EMPLOYEES, "REMOTE",
+                "# [GitLab] All-Remote Guide\n\nGitLab operates 100% all-remote with asynchronous handbook-first collaboration.".getBytes(StandardCharsets.UTF_8)
+        );
+        ingestionService.ingestNow(dupGitlab.getId(), starlink.getId(), starlinkAdmin.getId());
+        assertThat(seeder.rehomeThirdPartyEnterpriseDocs(starlink.getId())).isZero();
+
         // Verify chunks moved into target enterprise workspaces AND kept non-empty embeddings!
         Workspace gitlabWs = workspaceRepository.findBySlug("gitlab-inc").orElseThrow();
         Workspace googleWs = workspaceRepository.findBySlug("google-llc").orElseThrow();

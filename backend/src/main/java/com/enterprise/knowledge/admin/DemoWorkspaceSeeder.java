@@ -21,7 +21,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +70,7 @@ public class DemoWorkspaceSeeder implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final DocumentService documentService;
     private final DocumentIngestionService ingestionService;
+    private final TransactionTemplate transactionTemplate;
 
     public DemoWorkspaceSeeder(AppProperties appProperties,
                                WorkspaceRepository workspaceRepository,
@@ -79,7 +80,8 @@ public class DemoWorkspaceSeeder implements ApplicationRunner {
                                JdbcTemplate jdbcTemplate,
                                PasswordEncoder passwordEncoder,
                                DocumentService documentService,
-                               DocumentIngestionService ingestionService) {
+                               DocumentIngestionService ingestionService,
+                               TransactionTemplate transactionTemplate) {
         this.appProperties = appProperties;
         this.workspaceRepository = workspaceRepository;
         this.userRepository = userRepository;
@@ -89,6 +91,7 @@ public class DemoWorkspaceSeeder implements ApplicationRunner {
         this.passwordEncoder = passwordEncoder;
         this.documentService = documentService;
         this.ingestionService = ingestionService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     @Override
@@ -167,60 +170,63 @@ public class DemoWorkspaceSeeder implements ApplicationRunner {
      * Idempotently ensures all 11 external enterprise tenant workspaces exist and atomically moves
      * any third-party handbooks currently stored inside starlinkWorkspaceId into their respective
      * independent enterprise tenant workspaces — preserving all existing embeddings (including native pgvector).
+     * Uses TransactionTemplate explicitly so self-invocation from run() executes inside a real ACID transaction.
      */
-    @Transactional
     public int rehomeThirdPartyEnterpriseDocs(UUID starlinkWorkspaceId) {
-        Map<String, Workspace> tenantBySlug = new LinkedHashMap<>();
-        for (EnterpriseTenantSpec spec : EXTERNAL_ENTERPRISE_TENANTS) {
-            Workspace ws = workspaceRepository.findBySlug(spec.slug()).orElseGet(() -> {
-                Workspace created = new Workspace();
-                created.setName(spec.name());
-                created.setSlug(spec.slug());
-                created.setPlan("ENTERPRISE");
-                return workspaceRepository.saveAndFlush(created);
-            });
-            tenantBySlug.put(spec.slug(), ws);
-        }
-
-        List<Document> docsInStarlink = documentRepository.findByWorkspaceIdOrderByCreatedAtDesc(starlinkWorkspaceId);
-        int movedCount = 0;
-
-        for (Document doc : docsInStarlink) {
-            EnterpriseTenantSpec matched = matchExternalEnterprise(doc.getTitle(), doc.getFileName());
-            if (matched == null) {
-                continue;
-            }
-            Workspace targetWs = tenantBySlug.get(matched.slug());
-            if (targetWs == null || targetWs.getId().equals(starlinkWorkspaceId)) {
-                continue;
+        Integer moved = transactionTemplate.execute(status -> {
+            Map<String, Workspace> tenantBySlug = new LinkedHashMap<>();
+            for (EnterpriseTenantSpec spec : EXTERNAL_ENTERPRISE_TENANTS) {
+                Workspace ws = workspaceRepository.findBySlug(spec.slug()).orElseGet(() -> {
+                    Workspace created = new Workspace();
+                    created.setName(spec.name());
+                    created.setSlug(spec.slug());
+                    created.setPlan("ENTERPRISE");
+                    return workspaceRepository.saveAndFlush(created);
+                });
+                tenantBySlug.put(spec.slug(), ws);
             }
 
-            // Guard against unique constraint (workspace_id, content_hash) if target already holds an identical copy
-            Optional<Document> existingInTarget = documentRepository.findByWorkspaceIdAndContentHash(
-                    targetWs.getId(), doc.getContentHash());
-            if (existingInTarget.isPresent()) {
-                chunkRepository.deleteByWorkspaceIdAndDocumentId(starlinkWorkspaceId, doc.getId());
-                documentRepository.delete(doc);
-                log.info("Removed duplicate '{}' from starlink-tech-demo (already exists in '{}')",
-                        doc.getFileName(), targetWs.getSlug());
-                continue;
-            }
+            List<Document> docsInStarlink = documentRepository.findByWorkspaceIdOrderByCreatedAtDesc(starlinkWorkspaceId);
+            int movedCount = 0;
 
-            // Atomically update workspace_id on both documents and document_chunks via JDBC so pgvector
-            // embedding_vector and embedding_json remain 100% intact with zero re-embedding!
-            int docUpdated = jdbcTemplate.update(
-                    "UPDATE documents SET workspace_id = ? WHERE id = ? AND workspace_id = ?",
-                    targetWs.getId(), doc.getId(), starlinkWorkspaceId);
-            int chunksUpdated = jdbcTemplate.update(
-                    "UPDATE document_chunks SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
-                    targetWs.getId(), doc.getId(), starlinkWorkspaceId);
-            if (docUpdated > 0) {
-                movedCount++;
-                log.info("Re-homed document '{}' ({} chunks) from '{}' -> '{}'",
-                        doc.getFileName(), chunksUpdated, DEMO_WORKSPACE_SLUG, targetWs.getSlug());
+            for (Document doc : docsInStarlink) {
+                EnterpriseTenantSpec matched = matchExternalEnterprise(doc.getTitle(), doc.getFileName());
+                if (matched == null) {
+                    continue;
+                }
+                Workspace targetWs = tenantBySlug.get(matched.slug());
+                if (targetWs == null || targetWs.getId().equals(starlinkWorkspaceId)) {
+                    continue;
+                }
+
+                // Guard against unique constraint (workspace_id, content_hash) if target already holds an identical copy
+                Optional<Document> existingInTarget = documentRepository.findByWorkspaceIdAndContentHash(
+                        targetWs.getId(), doc.getContentHash());
+                if (existingInTarget.isPresent()) {
+                    chunkRepository.deleteByWorkspaceIdAndDocumentId(starlinkWorkspaceId, doc.getId());
+                    documentRepository.delete(doc);
+                    log.info("Removed duplicate '{}' from starlink-tech-demo (already exists in '{}')",
+                            doc.getFileName(), targetWs.getSlug());
+                    continue;
+                }
+
+                // Atomically update workspace_id on both documents and document_chunks via JDBC so pgvector
+                // embedding_vector and embedding_json remain 100% intact with zero re-embedding!
+                int docUpdated = jdbcTemplate.update(
+                        "UPDATE documents SET workspace_id = ? WHERE id = ? AND workspace_id = ?",
+                        targetWs.getId(), doc.getId(), starlinkWorkspaceId);
+                int chunksUpdated = jdbcTemplate.update(
+                        "UPDATE document_chunks SET workspace_id = ? WHERE document_id = ? AND workspace_id = ?",
+                        targetWs.getId(), doc.getId(), starlinkWorkspaceId);
+                if (docUpdated > 0) {
+                    movedCount++;
+                    log.info("Re-homed document '{}' ({} chunks) from '{}' -> '{}'",
+                            doc.getFileName(), chunksUpdated, DEMO_WORKSPACE_SLUG, targetWs.getSlug());
+                }
             }
-        }
-        return movedCount;
+            return movedCount;
+        });
+        return moved != null ? moved : 0;
     }
 
     public EnterpriseTenantSpec matchExternalEnterprise(String title, String fileName) {
