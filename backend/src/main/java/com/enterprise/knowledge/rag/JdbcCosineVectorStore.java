@@ -4,14 +4,18 @@ import com.enterprise.knowledge.common.util.VectorMathUtils;
 import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
 import com.enterprise.knowledge.repository.DocumentChunkRepository;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Exact cosine similarity VectorStore backed by relational document_chunks.embedding_json.
  * Works identically on standard PostgreSQL (without pgvector extension) and H2.
  */
 public class JdbcCosineVectorStore implements VectorStore {
+
+    private static final int INDEX_BATCH_SIZE = 100;
 
     private final DocumentChunkRepository chunkRepository;
 
@@ -26,13 +30,19 @@ public class JdbcCosineVectorStore implements VectorStore {
 
     @Override
     public void indexChunks(List<DocumentChunk> chunks, List<double[]> embeddings) {
-        for (int i = 0; i < chunks.size() && i < embeddings.size(); i++) {
-            DocumentChunk chunk = chunks.get(i);
-            double[] vec = embeddings.get(i);
-            chunk.setEmbeddingJson(VectorMathUtils.toJsonArray(vec));
-            chunk.setEmbeddingDimensions(vec.length);
+        int total = Math.min(chunks.size(), embeddings.size());
+        for (int start = 0; start < total; start += INDEX_BATCH_SIZE) {
+            int end = Math.min(total, start + INDEX_BATCH_SIZE);
+            List<DocumentChunk> batch = new ArrayList<>(end - start);
+            for (int i = start; i < end; i++) {
+                DocumentChunk chunk = chunks.get(i);
+                double[] vec = embeddings.get(i);
+                chunk.setEmbeddingJson(VectorMathUtils.toJsonArray(vec));
+                chunk.setEmbeddingDimensions(vec.length);
+                batch.add(chunk);
+            }
+            chunkRepository.saveAllAndFlush(batch);
         }
-        chunkRepository.saveAllAndFlush(chunks);
     }
 
     @Override
@@ -50,17 +60,34 @@ public class JdbcCosineVectorStore implements VectorStore {
                 : chunkRepository.findReadyPermittedChunksByCategory(
                         workspaceId, allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
 
-        List<ScoredChunk> scored = new ArrayList<>(candidates.size());
+        List<Map.Entry<UUID, Double>> scored = new ArrayList<>(candidates.size());
         for (DocumentChunk chunk : candidates) {
             double[] chunkVec = VectorMathUtils.parseVectorJson(chunk.getEmbeddingJson());
             if (chunkVec.length != queryVector.length) {
                 continue;
             }
             double sim = VectorMathUtils.cosineSimilarity(queryVector, chunkVec);
-            scored.add(new ScoredChunk(chunk, sim));
+            scored.add(Map.entry(chunk.getId(), sim));
         }
-        scored.sort((a, b) -> Double.compare(b.similarity(), a.similarity()));
-        return scored.stream().limit(Math.max(1, topK)).toList();
+        scored.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+
+        List<Map.Entry<UUID, Double>> top = scored.stream().limit(Math.max(1, topK)).toList();
+        if (top.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> ids = top.stream().map(Map.Entry::getKey).toList();
+        Map<UUID, ChunkLexicalProjection> byId = chunkRepository.findChunkProjectionsByIds(workspaceId, ids).stream()
+                .collect(Collectors.toMap(ChunkLexicalProjection::id, p -> p, (a, b) -> a));
+
+        List<ScoredChunk> results = new ArrayList<>(top.size());
+        for (var entry : top) {
+            ChunkLexicalProjection proj = byId.get(entry.getKey());
+            if (proj != null) {
+                results.add(new ScoredChunk(proj.id(), proj, entry.getValue()));
+            }
+        }
+        return results;
     }
 
     @Override

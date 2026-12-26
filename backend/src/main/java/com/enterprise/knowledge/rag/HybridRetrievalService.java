@@ -5,8 +5,6 @@ import com.enterprise.knowledge.ai.AiUsageService;
 import com.enterprise.knowledge.ai.dto.AiDtos.AiEmbeddingResponse;
 import com.enterprise.knowledge.common.util.JsonUtils;
 import com.enterprise.knowledge.config.AppProperties;
-import com.enterprise.knowledge.domain.entity.Document;
-import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.entity.RetrievalLog;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
 import com.enterprise.knowledge.domain.enums.RetrievalMode;
@@ -14,15 +12,14 @@ import com.enterprise.knowledge.rag.LexicalScorer.LexicalResult;
 import com.enterprise.knowledge.rag.Reranker.RankedCandidate;
 import com.enterprise.knowledge.rag.dto.RagDtos.*;
 import com.enterprise.knowledge.repository.DocumentChunkRepository;
-import com.enterprise.knowledge.repository.DocumentRepository;
 import com.enterprise.knowledge.repository.RetrievalLogRepository;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
 import com.enterprise.knowledge.security.AccessControlService;
 import com.enterprise.knowledge.security.UserPrincipal;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Service
 public class HybridRetrievalService {
@@ -33,7 +30,6 @@ public class HybridRetrievalService {
     private final AiModelClient aiModelClient;
     private final AiUsageService aiUsageService;
     private final DocumentChunkRepository chunkRepository;
-    private final DocumentRepository documentRepository;
     private final RetrievalLogRepository retrievalLogRepository;
     private final AccessControlService accessControl;
     private final AppProperties appProperties;
@@ -45,7 +41,6 @@ public class HybridRetrievalService {
                                   AiModelClient aiModelClient,
                                   AiUsageService aiUsageService,
                                   DocumentChunkRepository chunkRepository,
-                                  DocumentRepository documentRepository,
                                   RetrievalLogRepository retrievalLogRepository,
                                   AccessControlService accessControl,
                                   AppProperties appProperties,
@@ -56,7 +51,6 @@ public class HybridRetrievalService {
         this.aiModelClient = aiModelClient;
         this.aiUsageService = aiUsageService;
         this.chunkRepository = chunkRepository;
-        this.documentRepository = documentRepository;
         this.retrievalLogRepository = retrievalLogRepository;
         this.accessControl = accessControl;
         this.appProperties = appProperties;
@@ -104,23 +98,11 @@ public class HybridRetrievalService {
 
         // Mandatory tenant + RBAC pre-filtering!
         Set<DocumentAccessLevel> allowedAccessLevels = accessControl.resolveAllowedAccessLevels(principal, requestedAccessFilter);
-        List<DocumentChunk> permittedChunks = normalizedCategory == null
-                ? chunkRepository.findReadyPermittedChunks(principal.workspaceId(), allowedAccessLevels)
-                : chunkRepository.findReadyPermittedChunksByCategory(
-                        principal.workspaceId(), allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
-
-        if (permittedChunks.isEmpty()) {
-            long latency = System.currentTimeMillis() - start;
-            if (recordAuditLogs) {
-                persistRetrievalLog(principal, conversationId, query, mode, normalizedCategory, topK, 0, 0.0, false, latency, List.of());
-            }
-            KnowledgeSearchResponse emptyResp = new KnowledgeSearchResponse(query, mode, latency, 0, List.of());
-            return new RetrievalOutcome(emptyResp, List.of(), false, 0.0, 0.0);
-        }
 
         // 1. Vector retrieval (if HYBRID or VECTOR)
         Map<UUID, Double> vectorScoreByChunk = new HashMap<>();
         Map<UUID, Integer> vectorRankByChunk = new HashMap<>();
+        List<ChunkLexicalProjection> vectorHitProjections = new ArrayList<>();
         if (mode == RetrievalMode.HYBRID || mode == RetrievalMode.VECTOR) {
             AiEmbeddingResponse embResp = aiModelClient.embed(List.of(query));
             if (recordAuditLogs) {
@@ -135,13 +117,37 @@ public class HybridRetrievalService {
                         embResp.embeddings().get(0), Math.max(topK * 4, 25));
                 for (int i = 0; i < vectorHits.size(); i++) {
                     VectorStore.ScoredChunk hit = vectorHits.get(i);
-                    vectorScoreByChunk.put(hit.chunk().getId(), round4(Math.max(0.0, hit.similarity())));
-                    vectorRankByChunk.put(hit.chunk().getId(), i + 1);
+                    vectorScoreByChunk.put(hit.chunkId(), round4(Math.max(0.0, hit.similarity())));
+                    vectorRankByChunk.put(hit.chunkId(), i + 1);
+                    if (hit.chunk() != null) {
+                        vectorHitProjections.add(hit.chunk());
+                    }
                 }
             }
         }
 
-        // 2. Keyword BM25 retrieval (always computed for coverage calibration & KEYWORD/HYBRID scoring)
+        // Load lightweight ChunkLexicalProjection (ZERO embedding_json loaded into heap!).
+        // In pure VECTOR mode with native pgvector, only the top vector hits need lexical coverage evaluation!
+        List<ChunkLexicalProjection> permittedChunks;
+        if (mode == RetrievalMode.VECTOR && "pgvector".equals(vectorStore.mode())) {
+            permittedChunks = vectorHitProjections;
+        } else {
+            permittedChunks = normalizedCategory == null
+                    ? chunkRepository.findReadyPermittedChunkProjections(principal.workspaceId(), allowedAccessLevels)
+                    : chunkRepository.findReadyPermittedChunkProjectionsByCategory(
+                            principal.workspaceId(), allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
+        }
+
+        if (permittedChunks.isEmpty()) {
+            long latency = System.currentTimeMillis() - start;
+            if (recordAuditLogs) {
+                persistRetrievalLog(principal, conversationId, query, mode, normalizedCategory, topK, 0, 0.0, false, latency, List.of());
+            }
+            KnowledgeSearchResponse emptyResp = new KnowledgeSearchResponse(query, mode, latency, 0, List.of());
+            return new RetrievalOutcome(emptyResp, List.of(), false, 0.0, 0.0);
+        }
+
+        // 2. Keyword BM25 retrieval (always computed on lightweight projections for coverage calibration & KEYWORD/HYBRID scoring)
         Map<UUID, LexicalResult> lexicalMap = lexicalScorer.scoreAll(query, permittedChunks);
         Map<UUID, Integer> keywordRankByChunk = new HashMap<>();
         if (mode == RetrievalMode.HYBRID || mode == RetrievalMode.KEYWORD) {
@@ -150,15 +156,15 @@ public class HybridRetrievalService {
                     .sorted((a, b) -> Double.compare(b.bm25Normalized(), a.bm25Normalized()))
                     .toList();
             for (int i = 0; i < sortedLex.size(); i++) {
-                keywordRankByChunk.put(sortedLex.get(i).chunk().getId(), i + 1);
+                keywordRankByChunk.put(sortedLex.get(i).chunk().id(), i + 1);
             }
         }
 
         // 3. Reciprocal Rank Fusion (RRF)
         int rrfK = Math.max(1, appProperties.getRag().getRrfK());
         List<RankedCandidate> candidates = new ArrayList<>();
-        for (DocumentChunk chunk : permittedChunks) {
-            UUID cid = chunk.getId();
+        for (ChunkLexicalProjection chunk : permittedChunks) {
+            UUID cid = chunk.id();
             double vScore = vectorScoreByChunk.getOrDefault(cid, 0.0);
             LexicalResult lex = lexicalMap.getOrDefault(cid, new LexicalResult(chunk, 0.0, 0.0, 0));
             double kScore = lex.bm25Normalized();
@@ -206,33 +212,28 @@ public class HybridRetrievalService {
                 .limit(topK)
                 .toList();
 
-        // Hydrate document metadata (strictly workspace-scoped)
-        Set<UUID> docIds = topHits.stream().map(c -> c.chunk().getDocumentId()).collect(Collectors.toSet());
-        Map<UUID, Document> docById = documentRepository.findAllById(docIds).stream()
-                .filter(d -> d.getWorkspaceId().equals(principal.workspaceId()))
-                .collect(Collectors.toMap(Document::getId, d -> d, (a, b) -> a));
-
-        List<RetrievedChunkDto> resultDtos = new ArrayList<>();
-        List<CitationDto> citations = new ArrayList<>();
+        // Build DTOs directly from ChunkLexicalProjection (zero N+1 / extra document lookup round-trips!)
+        List<RetrievedChunkDto> resultDtos = new ArrayList<>(topHits.size());
+        List<CitationDto> citations = new ArrayList<>(topHits.size());
         int citeIdx = 1;
         for (RankedCandidate hit : topHits) {
-            Document doc = docById.get(hit.chunk().getDocumentId());
-            if (doc == null || !principal.canAccess(doc.getAccessLevel())) {
+            ChunkLexicalProjection chunk = hit.chunk();
+            if (!chunk.workspaceId().equals(principal.workspaceId()) || !principal.canAccess(chunk.accessLevel())) {
                 continue;
             }
-            String snippet = buildSnippet(hit.chunk().getContent(), 260);
+            String snippet = buildSnippet(chunk.content(), 260);
             resultDtos.add(new RetrievedChunkDto(
-                    hit.chunk().getId(),
-                    doc.getId(),
-                    doc.getTitle(),
-                    doc.getFileName(),
-                    doc.getAccessLevel(),
-                    doc.getCategory(),
-                    hit.chunk().getPageNumber(),
-                    hit.chunk().getSectionTitle(),
-                    hit.chunk().getParagraphIndex(),
-                    hit.chunk().getChunkIndex(),
-                    hit.chunk().getContent(),
+                    chunk.id(),
+                    chunk.documentId(),
+                    chunk.documentTitle(),
+                    chunk.fileName(),
+                    chunk.accessLevel(),
+                    chunk.category(),
+                    chunk.pageNumber(),
+                    chunk.sectionTitle(),
+                    chunk.paragraphIndex(),
+                    chunk.chunkIndex(),
+                    chunk.content(),
                     snippet,
                     hit.vectorScore(),
                     hit.keywordScore(),
@@ -241,15 +242,15 @@ public class HybridRetrievalService {
             ));
             citations.add(new CitationDto(
                     citeIdx++,
-                    hit.chunk().getId(),
-                    doc.getId(),
-                    doc.getTitle(),
-                    doc.getFileName(),
-                    hit.chunk().getPageNumber(),
-                    hit.chunk().getSectionTitle(),
+                    chunk.id(),
+                    chunk.documentId(),
+                    chunk.documentTitle(),
+                    chunk.fileName(),
+                    chunk.pageNumber(),
+                    chunk.sectionTitle(),
                     snippet,
                     hit.finalScore(),
-                    doc.getAccessLevel()
+                    chunk.accessLevel()
             ));
         }
 
@@ -289,8 +290,6 @@ public class HybridRetrievalService {
         if (queryTermCount <= 2) {
             return maxMatched >= 1 && topScore >= minConfidence;
         }
-        // Require at least 2 matched distinctive concepts AND meaningful concept coverage across top hits
-        // (or strong single-chunk coverage >= 0.30)
         return (maxMatched >= 2 && maxCoverage >= 0.25) || (maxCoverage >= 0.34);
     }
 

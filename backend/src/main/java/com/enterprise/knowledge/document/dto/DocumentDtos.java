@@ -4,6 +4,7 @@ import com.enterprise.knowledge.domain.entity.Document;
 import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
 import com.enterprise.knowledge.domain.enums.DocumentStatus;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -81,6 +82,23 @@ public final class DocumentDtos {
                     c.getTokenCount(),
                     c.getAccessLevel(),
                     c.getCategory()
+            );
+        }
+
+        public static DocumentChunkResponse fromProjection(ChunkLexicalProjection p) {
+            return new DocumentChunkResponse(
+                    p.id(),
+                    p.documentId(),
+                    p.documentTitle(),
+                    p.fileName(),
+                    p.chunkIndex(),
+                    p.pageNumber(),
+                    p.sectionTitle(),
+                    p.paragraphIndex(),
+                    p.content(),
+                    p.tokenCount(),
+                    p.accessLevel(),
+                    p.category()
             );
         }
     }

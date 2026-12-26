@@ -1,13 +1,13 @@
 package com.enterprise.knowledge.rag;
 
-import com.enterprise.knowledge.domain.entity.DocumentChunk;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
 
 import java.util.List;
 
 public interface Reranker {
 
     record RankedCandidate(
-            DocumentChunk chunk,
+            ChunkLexicalProjection chunk,
             double vectorScore,
             double keywordScore,
             double rrfScore,

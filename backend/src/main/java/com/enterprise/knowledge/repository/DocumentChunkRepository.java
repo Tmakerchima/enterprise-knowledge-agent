@@ -2,6 +2,8 @@ package com.enterprise.knowledge.repository;
 
 import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -13,6 +15,80 @@ import java.util.UUID;
 
 public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UUID> {
     List<DocumentChunk> findByWorkspaceIdAndDocumentIdOrderByChunkIndexAsc(UUID workspaceId, UUID documentId);
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE c.workspaceId = :workspaceId
+              AND d.workspaceId = :workspaceId
+              AND c.documentId = :documentId
+            ORDER BY c.chunkIndex ASC
+            """)
+    List<ChunkLexicalProjection> findDocumentChunkProjections(
+            @Param("workspaceId") UUID workspaceId,
+            @Param("documentId") UUID documentId,
+            Pageable pageable
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE c.workspaceId = :workspaceId
+              AND d.workspaceId = :workspaceId
+              AND d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+            """)
+    List<ChunkLexicalProjection> findReadyPermittedChunkProjections(
+            @Param("workspaceId") UUID workspaceId,
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE c.workspaceId = :workspaceId
+              AND d.workspaceId = :workspaceId
+              AND d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+              AND LOWER(c.category) = :categoryLower
+            """)
+    List<ChunkLexicalProjection> findReadyPermittedChunkProjectionsByCategory(
+            @Param("workspaceId") UUID workspaceId,
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels,
+            @Param("categoryLower") String categoryLower
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE c.workspaceId = :workspaceId
+              AND d.workspaceId = :workspaceId
+              AND c.id IN :ids
+            """)
+    List<ChunkLexicalProjection> findChunkProjectionsByIds(
+            @Param("workspaceId") UUID workspaceId,
+            @Param("ids") Collection<UUID> ids
+    );
 
     @Query("""
             SELECT c FROM DocumentChunk c

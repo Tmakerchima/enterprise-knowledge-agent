@@ -90,20 +90,30 @@ public class DocumentIngestionService {
                 throw new IllegalArgumentException("Document produced zero indexable text chunks");
             }
 
-            // 3. EMBEDDING
+            // 3. EMBEDDING (in batches of 64 to keep heap bounded and stay within provider batch limits)
             updateStatus(doc, DocumentStatus.EMBEDDING, null);
             List<String> chunkTexts = textChunks.stream().map(TextChunk::content).toList();
-            AiEmbeddingResponse embResponse = aiModelClient.embed(chunkTexts);
-            aiUsageService.recordUsage(
-                    workspaceId, userId, null, "EMBEDDING",
-                    embResponse.provider(), embResponse.model(),
-                    embResponse.usage(), embResponse.latencyMs(), true, null
-            );
-
-            if (embResponse.embeddings().size() != textChunks.size()) {
-                throw new IllegalStateException("Embedding count mismatch: expected "
-                        + textChunks.size() + " got " + embResponse.embeddings().size());
+            List<double[]> allEmbeddings = new ArrayList<>(chunkTexts.size());
+            String embeddingModel = aiModelClient.embeddingModelName();
+            int embedBatchSize = 64;
+            for (int start = 0; start < chunkTexts.size(); start += embedBatchSize) {
+                int end = Math.min(chunkTexts.size(), start + embedBatchSize);
+                List<String> subTexts = chunkTexts.subList(start, end);
+                AiEmbeddingResponse embResponse = aiModelClient.embed(subTexts);
+                embeddingModel = embResponse.model();
+                aiUsageService.recordUsage(
+                        workspaceId, userId, null, "EMBEDDING",
+                        embResponse.provider(), embResponse.model(),
+                        embResponse.usage(), embResponse.latencyMs(), true, null
+                );
+                allEmbeddings.addAll(embResponse.embeddings());
             }
+
+            if (allEmbeddings.size() != textChunks.size()) {
+                throw new IllegalStateException("Embedding count mismatch: expected "
+                        + textChunks.size() + " got " + allEmbeddings.size());
+            }
+            final String resolvedEmbeddingModel = embeddingModel;
 
             // 4. Persist chunks + embeddings atomically & mark READY
             transactionTemplate.executeWithoutResult(status -> {
@@ -122,7 +132,7 @@ public class DocumentIngestionService {
                     entity.setTokenCount(tc.tokenEstimate());
                     entity.setAccessLevel(doc.getAccessLevel());
                     entity.setCategory(doc.getCategory());
-                    entity.setEmbeddingModel(embResponse.model());
+                    entity.setEmbeddingModel(resolvedEmbeddingModel);
                     Map<String, Object> meta = new LinkedHashMap<>();
                     meta.put("fileName", doc.getFileName());
                     meta.put("documentTitle", doc.getTitle());
@@ -135,7 +145,7 @@ public class DocumentIngestionService {
                     entities.add(entity);
                 }
 
-                vectorStore.indexChunks(entities, embResponse.embeddings());
+                vectorStore.indexChunks(entities, allEmbeddings);
 
                 Document fresh = documentRepository.findByIdAndWorkspaceId(documentId, workspaceId).orElseThrow();
                 fresh.setPageCount(parsed.pageCount());

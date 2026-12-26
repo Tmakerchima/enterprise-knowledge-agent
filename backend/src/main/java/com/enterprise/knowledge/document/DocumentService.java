@@ -14,6 +14,7 @@ import com.enterprise.knowledge.repository.DocumentRepository;
 import com.enterprise.knowledge.repository.UserRepository;
 import com.enterprise.knowledge.security.AccessControlService;
 import com.enterprise.knowledge.security.UserPrincipal;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -229,13 +230,26 @@ public class DocumentService {
     }
 
     @Transactional(readOnly = true)
-    public List<DocumentChunkResponse> getDocumentChunks(UserPrincipal principal, UUID documentId) {
+    public List<DocumentChunkResponse> getDocumentChunks(UserPrincipal principal, UUID documentId, Integer limit, Integer offset) {
         Document doc = documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
                 .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
         accessControl.requireDocumentAccess(principal, doc.getAccessLevel());
-        return chunkRepository.findByWorkspaceIdAndDocumentIdOrderByChunkIndexAsc(principal.workspaceId(), documentId)
+
+        int safeOffset = offset == null ? 0 : Math.max(0, offset);
+        int safeLimit = limit == null ? 500 : Math.max(1, Math.min(2000, limit));
+
+        // Fetch lightweight ChunkLexicalProjection (excludes embedding_json!) with safe pagination
+        int fetchSize = Math.min(2000, safeOffset + safeLimit);
+        var projections = chunkRepository.findDocumentChunkProjections(
+                principal.workspaceId(), documentId, PageRequest.of(0, fetchSize));
+
+        if (safeOffset >= projections.size()) {
+            return List.of();
+        }
+        int end = Math.min(projections.size(), safeOffset + safeLimit);
+        return projections.subList(safeOffset, end)
                 .stream()
-                .map(c -> DocumentChunkResponse.from(c, doc.getTitle(), doc.getFileName()))
+                .map(DocumentChunkResponse::fromProjection)
                 .toList();
     }
 

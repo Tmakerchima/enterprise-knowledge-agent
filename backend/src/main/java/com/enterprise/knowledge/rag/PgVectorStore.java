@@ -4,19 +4,25 @@ import com.enterprise.knowledge.common.util.VectorMathUtils;
 import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
 import com.enterprise.knowledge.repository.DocumentChunkRepository;
+import com.enterprise.knowledge.repository.projection.ChunkLexicalProjection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Native PostgreSQL pgvector implementation using cosine distance (<=>) operator
- * with strict workspace_id + RBAC access_level SQL filtering.
+ * with strict workspace_id + RBAC access_level SQL filtering, batched vector updates,
+ * and zero embedding_json heap loading during search.
  */
 public class PgVectorStore implements VectorStore {
 
     private static final Logger log = LoggerFactory.getLogger(PgVectorStore.class);
+    private static final int VECTOR_UPDATE_BATCH_SIZE = 100;
+    private static final String UPDATE_VECTOR_SQL =
+            "UPDATE document_chunks SET embedding_vector = CAST(? AS vector) WHERE id = ? AND workspace_id = ?";
 
     private final JdbcTemplate jdbcTemplate;
     private final DocumentChunkRepository chunkRepository;
@@ -46,17 +52,27 @@ public class PgVectorStore implements VectorStore {
 
     @Override
     public void indexChunks(List<DocumentChunk> chunks, List<double[]> embeddings) {
-        // Persist and FLUSH chunk INSERTs before running native pgvector JDBC UPDATEs!
+        // Persist and FLUSH chunk INSERTs in batches before running native pgvector JDBC batchUpdates!
         fallbackStore.indexChunks(chunks, embeddings);
-        for (int i = 0; i < chunks.size() && i < embeddings.size(); i++) {
-            DocumentChunk chunk = chunks.get(i);
-            String vecLiteral = VectorMathUtils.toPgVectorLiteral(embeddings.get(i));
-            int updated = jdbcTemplate.update(
-                    "UPDATE document_chunks SET embedding_vector = CAST(? AS vector) WHERE id = ? AND workspace_id = ?",
-                    vecLiteral, chunk.getId(), chunk.getWorkspaceId()
-            );
-            if (updated == 0) {
-                log.warn("PgVectorStore updated 0 rows for chunk {} in workspace {}", chunk.getId(), chunk.getWorkspaceId());
+
+        int total = Math.min(chunks.size(), embeddings.size());
+        for (int start = 0; start < total; start += VECTOR_UPDATE_BATCH_SIZE) {
+            int end = Math.min(total, start + VECTOR_UPDATE_BATCH_SIZE);
+            List<Object[]> batchArgs = new ArrayList<>(end - start);
+            for (int i = start; i < end; i++) {
+                DocumentChunk chunk = chunks.get(i);
+                String vecLiteral = VectorMathUtils.toPgVectorLiteral(embeddings.get(i));
+                batchArgs.add(new Object[]{vecLiteral, chunk.getId(), chunk.getWorkspaceId()});
+            }
+            int[] counts = jdbcTemplate.batchUpdate(UPDATE_VECTOR_SQL, batchArgs);
+            int missed = 0;
+            for (int c : counts) {
+                if (c == 0) {
+                    missed++;
+                }
+            }
+            if (missed > 0) {
+                log.warn("PgVectorStore batchUpdate affected 0 rows for {} of {} chunks", missed, batchArgs.size());
             }
         }
     }
@@ -109,19 +125,16 @@ public class PgVectorStore implements VectorStore {
                 return List.of();
             }
 
+            // Hydrate ONLY top-K lightweight projections (NEVER loading embedding_json!)
             List<UUID> ids = ranked.stream().map(Map.Entry::getKey).toList();
-            Map<UUID, DocumentChunk> byId = new HashMap<>();
-            chunkRepository.findAllById(ids).forEach(c -> {
-                if (c.getWorkspaceId().equals(workspaceId)) {
-                    byId.put(c.getId(), c);
-                }
-            });
+            Map<UUID, ChunkLexicalProjection> byId = chunkRepository.findChunkProjectionsByIds(workspaceId, ids).stream()
+                    .collect(Collectors.toMap(ChunkLexicalProjection::id, p -> p, (a, b) -> a));
 
-            List<ScoredChunk> results = new ArrayList<>();
+            List<ScoredChunk> results = new ArrayList<>(ranked.size());
             for (var entry : ranked) {
-                DocumentChunk chunk = byId.get(entry.getKey());
-                if (chunk != null) {
-                    results.add(new ScoredChunk(chunk, entry.getValue()));
+                ChunkLexicalProjection proj = byId.get(entry.getKey());
+                if (proj != null) {
+                    results.add(new ScoredChunk(proj.id(), proj, entry.getValue()));
                 }
             }
             return results;

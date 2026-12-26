@@ -76,9 +76,13 @@ public class DocumentController {
     }
 
     @GetMapping("/{id}/chunks")
-    public ResponseEntity<List<DocumentChunkResponse>> getChunks(@PathVariable UUID id) {
+    public ResponseEntity<List<DocumentChunkResponse>> getChunks(
+            @PathVariable UUID id,
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "offset", required = false) Integer offset
+    ) {
         UserPrincipal principal = accessControl.requireCurrentUser();
-        return ResponseEntity.ok(documentService.getDocumentChunks(principal, id));
+        return ResponseEntity.ok(documentService.getDocumentChunks(principal, id, limit, offset));
     }
 
     @PostMapping("/{id}/retry")

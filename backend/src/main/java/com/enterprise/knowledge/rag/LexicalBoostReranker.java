@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Pluggable lexical & heading-match reranker that refines fused RRF candidates
- * by rewarding section heading alignment and query concept coverage.
+ * Pluggable lexical, section-heading, and document-title reranker that refines fused RRF
+ * candidates by rewarding heading/company alignment and query concept coverage.
  */
 @Component
 public class LexicalBoostReranker implements Reranker {
@@ -34,11 +34,20 @@ public class LexicalBoostReranker implements Reranker {
 
         for (RankedCandidate c : candidates) {
             double headingBoost = 0.0;
-            String heading = c.chunk().getSectionTitle();
-            if (heading != null && !heading.isBlank() && !queryTerms.isEmpty()) {
-                String lowerHeading = heading.toLowerCase(Locale.ROOT);
-                long headingMatches = queryTerms.stream().filter(lowerHeading::contains).count();
-                headingBoost = Math.min(0.12, headingMatches * 0.04);
+            if (!queryTerms.isEmpty()) {
+                String heading = c.chunk().sectionTitle();
+                if (heading != null && !heading.isBlank()) {
+                    String lowerHeading = heading.toLowerCase(Locale.ROOT);
+                    long headingMatches = queryTerms.stream().filter(lowerHeading::contains).count();
+                    headingBoost += Math.min(0.12, headingMatches * 0.04);
+                }
+                String docTitle = c.chunk().documentTitle();
+                if (docTitle != null && !docTitle.isBlank()) {
+                    String lowerTitle = docTitle.toLowerCase(Locale.ROOT);
+                    long titleMatches = queryTerms.stream().filter(lowerTitle::contains).count();
+                    headingBoost += Math.min(0.08, titleMatches * 0.03);
+                }
+                headingBoost = Math.min(0.15, headingBoost);
             }
 
             // Combine semantic vector similarity, calibrated BM25 lexical score, coverage, and heading alignment
