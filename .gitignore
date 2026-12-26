@@ -68,6 +68,11 @@ backend/logs/
 .railway/
 **/.railway/
 
+# Python cache
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
 # Rendered demo video binaries (keep narration script .md and .srt trackable)
 demo-video/*.mp4
 demo-video/*.webm

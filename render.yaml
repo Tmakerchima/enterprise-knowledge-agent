@@ -32,20 +32,34 @@ services:
         value: "86400000"
       - key: APP_VECTOR_STORE_MODE
         value: auto
-      # Starts in offline local-test mode so the live demo works without an external API key.
-      # To enable a live LLM later, switch AI_PROVIDER=openai and add AI_API_KEY in Render Environment.
+      # Split Chat/Embedding Provider:
+      # AI_PROVIDER=auto activates OpenAI-compatible chat (e.g. DeepSeek deepseek-flash) once AI_API_KEY is set,
+      # or falls back transparently to local-test (aiConfigured=false) when AI_API_KEY is empty.
+      # AI_EMBEDDING_PROVIDER=local-test keeps 384-dim pgvector indexing working with providers lacking /v1/embeddings.
       - key: AI_PROVIDER
+        value: auto
+      - key: AI_EMBEDDING_PROVIDER
         value: local-test
       - key: AI_BASE_URL
-        value: https://api.openai.com/v1
+        value: https://api.deepseek.com/v1
       - key: AI_CHAT_MODEL
-        value: gpt-4o-mini
+        value: deepseek-flash
+      - key: AI_API_KEY
+        sync: false
       - key: AI_EMBEDDING_MODEL
         value: text-embedding-3-small
+      - key: AI_PROMPT_COST_PER_1K
+        value: "0.00014"
+      - key: AI_COMPLETION_COST_PER_1K
+        value: "0.00028"
       - key: APP_DEMO_SEED_ENABLED
         value: "true"
       - key: APP_DEMO_DOCS_DIR
         value: /app/demo-docs
+      - key: DEMO_GLOBAL_ADMIN_EMAIL
+        value: global-admin@knowledge.demo
+      - key: DEMO_GLOBAL_ADMIN_PASSWORD
+        sync: false
       - key: DEMO_ADMIN_EMAIL
         value: admin@starlinktech.demo
       - key: DEMO_ADMIN_PASSWORD

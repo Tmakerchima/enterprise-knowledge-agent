@@ -23,7 +23,7 @@ All backend components are verified compatible with Render's Docker + Managed Po
 3. Connect your GitHub repository and select branch `main`. Render automatically detects root [`render.yaml`](../render.yaml) containing:
    - **PostgreSQL 16** (`enterprise-knowledge-db`, Free plan)
    - **Docker Web Service** (`enterprise-knowledge-backend`, Free plan, healthcheck `/api/health`)
-4. When prompted for the three `sync: false` demo passwords (`DEMO_ADMIN_PASSWORD`, `DEMO_FINANCE_PASSWORD`, `DEMO_MEMBER_PASSWORD`), enter passwords of your choice (e.g., for testing demo accounts; never commit real passwords to Git).
+4. When prompted for the `sync: false` demo passwords (`DEMO_GLOBAL_ADMIN_PASSWORD`, `DEMO_ADMIN_PASSWORD`, `DEMO_FINANCE_PASSWORD`, `DEMO_MEMBER_PASSWORD`), enter passwords of your choice (e.g., for testing demo accounts; never commit real passwords to Git; if `DEMO_GLOBAL_ADMIN_PASSWORD` / `DEMO_FINANCE_PASSWORD` / `DEMO_MEMBER_PASSWORD` are blank, `DemoWorkspaceSeeder` gracefully falls back to `DEMO_ADMIN_PASSWORD`).
    - `JWT_SECRET` is auto-generated securely by Render (`generateValue: true`).
    - *(Tip)* Choose the **Singapore** region if most users access from Asia/China.
 5. Click **Apply** and wait for the initial Maven multi-stage Docker build (~3–5 min) and Flyway schema migration to complete.
@@ -68,19 +68,20 @@ vercel deploy --prod --yes
 
 ---
 
-## 5. Switching from `local-test` to a Live OpenAI-Compatible LLM
+## 5. Live LLM Configuration (DeepSeek / OpenAI-Compatible Split Provider)
 
-In Render Dashboard -> `enterprise-knowledge-backend` -> **Environment**, update/add:
+`render.yaml` pre-configures **Split Chat / Embedding Provider** defaults for **DeepSeek (`deepseek-flash`)**:
 
-| Variable | Value |
-| :--- | :--- |
-| `AI_PROVIDER` | `openai` |
-| `AI_API_KEY` | `<your-openai-deepseek-qwen-or-openrouter-api-key>` |
-| `AI_BASE_URL` | `https://api.openai.com/v1` (or your compatible provider URL) |
-| `AI_CHAT_MODEL` | `gpt-4o-mini` (or provider chat model) |
-| `AI_EMBEDDING_MODEL` | `text-embedding-3-small` (or provider embedding model) |
+| Variable | Default in `render.yaml` | Notes |
+| :--- | :--- | :--- |
+| `AI_PROVIDER` | `auto` | Activates live OpenAI-compatible chat whenever `AI_API_KEY` is non-blank; falls back transparently to `local-test` (`aiConfigured: false`) if empty |
+| `AI_EMBEDDING_PROVIDER` | `local-test` | Routes embeddings to 384-dim `LocalTestAiClient` (compatible with existing `pgvector` vectors & providers like DeepSeek that omit `/v1/embeddings`) |
+| `AI_BASE_URL` | `https://api.deepseek.com/v1` | Or `https://api.openai.com/v1` / Qwen / OpenRouter |
+| `AI_CHAT_MODEL` | `deepseek-flash` | Any chat completion model supported by `AI_BASE_URL` |
+| `AI_API_KEY` | *(set securely in Render Environment; `sync: false`)* | **Never commit real keys to Git** |
+| `AI_PROMPT_COST_PER_1K` / `AI_COMPLETION_COST_PER_1K` | `0.00014` / `0.00028` | Token cost tracking rates |
 
-Save changes — Render automatically restarts the service and `/api/health` will report `"aiProvider": "openai", "aiConfigured": true`.
+Once `AI_API_KEY` is set in Render Dashboard -> `enterprise-knowledge-backend` -> **Environment**, `/api/health` will report `"aiProvider": "openai"`, `"aiConfigured": true`, `"chatModel": "deepseek-flash"`, and `"embeddingProvider": "local-test"`.
 
 ---
 

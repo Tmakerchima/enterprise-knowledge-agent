@@ -16,6 +16,7 @@ cd D:\antigravity\knowledgeAgent\backend
 $env:SPRING_PROFILES_ACTIVE = "local"
 $env:AI_PROVIDER = "local-test"
 $env:APP_DEMO_SEED_ENABLED = "true"
+$env:DEMO_GLOBAL_ADMIN_PASSWORD = "DemoAdmin!2026"
 $env:DEMO_ADMIN_PASSWORD = "DemoAdmin!2026"
 $env:DEMO_FINANCE_PASSWORD = "DemoFinance!2026"
 $env:DEMO_MEMBER_PASSWORD = "DemoMember!2026"
@@ -33,15 +34,16 @@ Open `http://localhost:5173`.
 
 ---
 
-## 2. Pre-Seeded Demo Accounts & Corpus
+## 2. Pre-Seeded Demo Accounts & Strict 12-Tenant Isolation
 
-When `APP_DEMO_SEED_ENABLED=true`, the backend automatically seeds **星辰智联科技有限公司（演示空间）** with 3 role tiers and 5 policy documents from `demo-docs/`:
+When `APP_DEMO_SEED_ENABLED=true`, the backend seeds **4 role tiers** separating platform-wide administration from strict single-enterprise tenant isolation:
 
-| Account Email | Role | Department | Accessible Policy Documents |
+| Account Email | Role | Department | Tenant Scope & Accessible Documents |
 | :--- | :--- | :--- | :--- |
-| `admin@starlinktech.demo` | `ADMIN` | `GENERAL` | All 5 documents (`ALL_EMPLOYEES` + `FINANCE` + `ADMIN_ONLY`) + Approve sensitive actions + User management |
-| `finance@starlinktech.demo` | `MEMBER` | `FINANCE` | 4 documents (`ALL_EMPLOYEES` + `FINANCE`), blocked from `05-contract-management-policy.md` |
-| `member@starlinktech.demo` | `MEMBER` | `ENGINEERING` | 3 documents (`ALL_EMPLOYEES` only), blocked from `FINANCE` & `ADMIN_ONLY` policies |
+| `global-admin@knowledge.demo` | `GLOBAL_ADMIN` | `GENERAL` | **All 12 independent enterprise workspaces** (`星辰智联科技` + 11 global enterprises = **53 docs / 2,551 chunks** when public corpus is loaded); cross-tenant search, tenant filter, and upload target selector |
+| `admin@starlinktech.demo` | `ADMIN` | `GENERAL` | **Strict single-tenant (`星辰智联科技有限公司` ONLY)**: **5 documents (48 chunks)** (`ALL_EMPLOYEES` + `FINANCE` + `ADMIN_ONLY`), approve sensitive actions, manage StarLink users — **0 results** from other enterprises |
+| `finance@starlinktech.demo` | `MEMBER` | `FINANCE` | **Strict single-tenant (`星辰智联科技有限公司` ONLY)**: **4 documents** (`ALL_EMPLOYEES` + `FINANCE`), blocked from `05-contract-management-policy.md` and all external tenants |
+| `member@starlinktech.demo` | `MEMBER` | `ENGINEERING` | **Strict single-tenant (`星辰智联科技有限公司` ONLY)**: **3 documents** (`ALL_EMPLOYEES` only), blocked from `FINANCE`, `ADMIN_ONLY`, and all external tenants |
 
 | Document File | Title | Access Level | Key Facts |
 | :--- | :--- | :--- | :--- |

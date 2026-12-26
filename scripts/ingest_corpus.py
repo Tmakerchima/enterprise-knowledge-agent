@@ -3,9 +3,11 @@
 Resumable, idempotent Enterprise Corpus uploader for Enterprise Knowledge Agent.
 
 Features:
-- Authenticates via POST /api/v1/auth/login with transient cold-start retries (502/503/504/timeout).
-- Inspects existing workspace documents via GET /api/v1/documents and skips any already-READY
-  documents matched by SHA-256 contentHash or title.
+- Authenticates via POST /api/v1/auth/login (default: GLOBAL_ADMIN) with transient cold-start retries (502/503/504/timeout).
+- Resolves each company's dedicated independent enterprise tenant workspace via GET /api/v1/workspaces
+  and passes `targetWorkspaceId` on upload so external enterprises remain strictly isolated from StarLink Tech.
+- Inspects existing documents via GET /api/v1/documents and skips any already-READY documents matched by
+  (workspaceId, SHA-256 contentHash) or (workspaceId, title).
 - Uploads each curated Markdown file via POST /api/v1/documents/upload with a deterministic
   Idempotency-Key header and polls GET /api/v1/documents/{id} until status == READY.
 - Supports configurable concurrency (default 2) and prints final /api/v1/admin/overview totals.
@@ -29,6 +31,20 @@ import requests
 
 TRANSIENT_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
 
+COMPANY_TO_WORKSPACE_SLUG: Dict[str, str] = {
+    "gitlab inc.": "gitlab-inc",
+    "github inc.": "github-inc",
+    "microsoft corporation": "microsoft-corp",
+    "google llc": "google-llc",
+    "posthog inc.": "posthog-inc",
+    "basecamp / 37signals": "basecamp-37signals",
+    "apple inc.": "apple-inc",
+    "atlassian corporation": "atlassian-corp",
+    "amazon.com inc.": "amazon-inc",
+    "netflix inc.": "netflix-inc",
+    "stripe inc.": "stripe-inc",
+}
+
 
 @dataclass
 class UploadResult:
@@ -37,6 +53,7 @@ class UploadResult:
     status: str  # SKIPPED, READY, FAILED, DRY_RUN
     chunks: int
     doc_id: Optional[str] = None
+    workspace_label: str = ""
     elapsed_s: float = 0.0
     error: Optional[str] = None
 
@@ -174,8 +191,15 @@ class ApiClient:
             return self._token
         return self.login()
 
-    def list_documents(self) -> List[Dict[str, Any]]:
-        resp = self._request("GET", "/api/v1/documents")
+    def list_workspaces(self) -> List[Dict[str, Any]]:
+        resp = self._request("GET", "/api/v1/workspaces")
+        if resp.status_code != 200:
+            raise RuntimeError(f"GET /api/v1/workspaces failed ({resp.status_code}): {resp.text[:300]}")
+        return resp.json()
+
+    def list_documents(self, workspace_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        params = {"workspaceId": workspace_id} if workspace_id else None
+        resp = self._request("GET", "/api/v1/documents", params=params)
         if resp.status_code != 200:
             raise RuntimeError(f"GET /api/v1/documents failed ({resp.status_code}): {resp.text[:300]}")
         return resp.json()
@@ -199,6 +223,7 @@ class ApiClient:
         access_level: str,
         category: str,
         idempotency_key: str,
+        target_workspace_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         content = file_path.read_bytes()
         url = f"{self.api_base}/api/v1/documents/upload"
@@ -210,11 +235,13 @@ class ApiClient:
                 "Idempotency-Key": idempotency_key,
             }
             files = {"file": (file_path.name, content, "text/markdown; charset=utf-8")}
-            data = {
+            data: Dict[str, str] = {
                 "title": title,
                 "accessLevel": access_level,
                 "category": category,
             }
+            if target_workspace_id:
+                data["targetWorkspaceId"] = target_workspace_id
             try:
                 resp = self._session().post(
                     url,
@@ -317,14 +344,36 @@ def poll_until_ready(
     raise TimeoutError(f"Timed out after {poll_timeout:.0f}s waiting for document {doc_id} to reach READY")
 
 
+def resolve_target_workspace(
+    entry: Dict[str, Any],
+    workspaces_by_slug: Dict[str, Dict[str, Any]],
+    workspaces_by_name: Dict[str, Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    company = (entry.get("company") or "").strip().lower()
+    if not company:
+        return None
+    slug = COMPANY_TO_WORKSPACE_SLUG.get(company)
+    if slug and slug in workspaces_by_slug:
+        return workspaces_by_slug[slug]
+    if company in workspaces_by_name:
+        return workspaces_by_name[company]
+    for ws_name, ws in workspaces_by_name.items():
+        if company in ws_name or ws_name in company:
+            return ws
+    return None
+
+
 def process_one(
     idx: int,
     total: int,
     entry: Dict[str, Any],
     file_path: Path,
     client: ApiClient,
+    existing_by_ws_hash: Dict[Tuple[str, str], Dict[str, Any]],
+    existing_by_ws_title: Dict[Tuple[str, str], Dict[str, Any]],
     existing_by_hash: Dict[str, Dict[str, Any]],
     existing_by_title: Dict[str, Dict[str, Any]],
+    target_workspace: Optional[Dict[str, Any]],
     poll_interval: float,
     poll_timeout: float,
     retry_failed: bool,
@@ -336,8 +385,15 @@ def process_one(
     access_level = entry.get("accessLevel", "ALL_EMPLOYEES")
     category = entry.get("category", "GENERAL")
     file_hash = sha256_file(file_path)
+    target_ws_id = target_workspace.get("id") if target_workspace else None
+    ws_label = (target_workspace.get("slug") or target_workspace.get("name") or "") if target_workspace else "default"
 
-    existing = existing_by_hash.get(file_hash) or existing_by_title.get(title.strip().lower())
+    if target_ws_id:
+        existing = existing_by_ws_hash.get((target_ws_id, file_hash)) or existing_by_ws_title.get(
+            (target_ws_id, title.strip().lower())
+        )
+    else:
+        existing = existing_by_hash.get(file_hash) or existing_by_title.get(title.strip().lower())
     if existing:
         ex_status = str(existing.get("status", "")).upper()
         ex_id = existing.get("id")
@@ -349,23 +405,24 @@ def process_one(
                 status="SKIPPED",
                 chunks=ex_chunks,
                 doc_id=ex_id,
+                workspace_label=ws_label,
                 elapsed_s=time.monotonic() - t0,
             )
         if ex_status in ("PENDING", "PARSING", "CHUNKING", "EMBEDDING") and ex_id:
             if dry_run:
-                return UploadResult(filename, title, "DRY_RUN", int(entry.get("estimatedChunks", 0)), doc_id=ex_id)
+                return UploadResult(filename, title, "DRY_RUN", int(entry.get("estimatedChunks", 0)), doc_id=ex_id, workspace_label=ws_label)
             final = poll_until_ready(client, ex_id, poll_interval, poll_timeout)
             if str(final.get("status", "")).upper() == "READY":
-                return UploadResult(filename, title, "READY", int(final.get("chunkCount") or 0), doc_id=ex_id, elapsed_s=time.monotonic() - t0)
-            return UploadResult(filename, title, "FAILED", 0, doc_id=ex_id, elapsed_s=time.monotonic() - t0, error=final.get("errorMessage"))
+                return UploadResult(filename, title, "READY", int(final.get("chunkCount") or 0), doc_id=ex_id, workspace_label=ws_label, elapsed_s=time.monotonic() - t0)
+            return UploadResult(filename, title, "FAILED", 0, doc_id=ex_id, workspace_label=ws_label, elapsed_s=time.monotonic() - t0, error=final.get("errorMessage"))
         if ex_status == "FAILED" and ex_id and retry_failed:
             if dry_run:
-                return UploadResult(filename, title, "DRY_RUN", int(entry.get("estimatedChunks", 0)), doc_id=ex_id)
+                return UploadResult(filename, title, "DRY_RUN", int(entry.get("estimatedChunks", 0)), doc_id=ex_id, workspace_label=ws_label)
             client.retry_document(ex_id)
             final = poll_until_ready(client, ex_id, poll_interval, poll_timeout, retry_once_on_fail=False)
             if str(final.get("status", "")).upper() == "READY":
-                return UploadResult(filename, title, "READY", int(final.get("chunkCount") or 0), doc_id=ex_id, elapsed_s=time.monotonic() - t0)
-            return UploadResult(filename, title, "FAILED", 0, doc_id=ex_id, elapsed_s=time.monotonic() - t0, error=final.get("errorMessage"))
+                return UploadResult(filename, title, "READY", int(final.get("chunkCount") or 0), doc_id=ex_id, workspace_label=ws_label, elapsed_s=time.monotonic() - t0)
+            return UploadResult(filename, title, "FAILED", 0, doc_id=ex_id, workspace_label=ws_label, elapsed_s=time.monotonic() - t0, error=final.get("errorMessage"))
 
     if dry_run:
         return UploadResult(
@@ -373,10 +430,12 @@ def process_one(
             title=title,
             status="DRY_RUN",
             chunks=int(entry.get("estimatedChunks", 0)),
+            workspace_label=ws_label,
             elapsed_s=time.monotonic() - t0,
         )
 
-    idem_key = f"corpus-{file_hash[:24]}-{access_level[:5].lower()}"
+    ws_scope_tag = target_ws_id[:8] if target_ws_id else "own"
+    idem_key = f"corpus-{ws_scope_tag}-{file_hash[:20]}-{access_level[:5].lower()}"
     try:
         uploaded = client.upload_document(
             file_path=file_path,
@@ -384,6 +443,7 @@ def process_one(
             access_level=access_level,
             category=category,
             idempotency_key=idem_key,
+            target_workspace_id=target_ws_id,
         )
         doc_id = uploaded["id"]
         if str(uploaded.get("status", "")).upper() == "READY":
@@ -393,6 +453,7 @@ def process_one(
                 status="SKIPPED" if uploaded.get("deduplicated") else "READY",
                 chunks=int(uploaded.get("chunkCount") or 0),
                 doc_id=doc_id,
+                workspace_label=ws_label,
                 elapsed_s=time.monotonic() - t0,
             )
 
@@ -404,6 +465,7 @@ def process_one(
                 status="READY",
                 chunks=int(final.get("chunkCount") or 0),
                 doc_id=doc_id,
+                workspace_label=ws_label,
                 elapsed_s=time.monotonic() - t0,
             )
         return UploadResult(
@@ -412,6 +474,7 @@ def process_one(
             status="FAILED",
             chunks=0,
             doc_id=doc_id,
+            workspace_label=ws_label,
             elapsed_s=time.monotonic() - t0,
             error=final.get("errorMessage") or f"Terminal status={final.get('status')}",
         )
@@ -421,6 +484,7 @@ def process_one(
             title=title,
             status="FAILED",
             chunks=0,
+            workspace_label=ws_label,
             elapsed_s=time.monotonic() - t0,
             error=str(exc),
         )
@@ -437,13 +501,18 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--email",
-        default=os.environ.get("EKA_ADMIN_EMAIL", "admin@starlinktech.demo"),
-        help="Admin account email for login (POST /api/v1/auth/login)",
+        default=os.environ.get("EKA_ADMIN_EMAIL", "global-admin@knowledge.demo"),
+        help="Global Admin account email for login (default: global-admin@knowledge.demo)",
     )
     parser.add_argument(
         "--password",
         default=os.environ.get("EKA_ADMIN_PASSWORD", ""),
-        help="Admin account password (or set EKA_ADMIN_PASSWORD env var)",
+        help="Global Admin account password (or set EKA_ADMIN_PASSWORD env var)",
+    )
+    parser.add_argument(
+        "--single-workspace",
+        action="store_true",
+        help="Upload all documents into the authenticated user's own workspace instead of routing per-company targetWorkspaceId",
     )
     parser.add_argument(
         "--manifest",
@@ -539,19 +608,45 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"Authenticating against {client.api_base} as {args.email}...", flush=True)
     client.login()
 
+    workspaces_by_slug: Dict[str, Dict[str, Any]] = {}
+    workspaces_by_name: Dict[str, Dict[str, Any]] = {}
+    if not args.single_workspace:
+        try:
+            workspaces = client.list_workspaces()
+            for ws in workspaces:
+                slug = (ws.get("slug") or "").strip().lower()
+                name = (ws.get("name") or "").strip().lower()
+                if slug:
+                    workspaces_by_slug[slug] = ws
+                if name:
+                    workspaces_by_name[name] = ws
+            print(
+                f"Resolved {len(workspaces)} workspaces via GET /api/v1/workspaces (per-company tenant isolation active)",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"WARN: GET /api/v1/workspaces failed ({exc}); falling back to caller's default workspace.", file=sys.stderr)
+
     existing_docs = client.list_documents()
+    existing_by_ws_hash: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    existing_by_ws_title: Dict[Tuple[str, str], Dict[str, Any]] = {}
     existing_by_hash: Dict[str, Dict[str, Any]] = {}
     existing_by_title: Dict[str, Dict[str, Any]] = {}
     for d in existing_docs:
+        ws_id = d.get("workspaceId") or ""
         h = d.get("contentHash")
         if h:
             existing_by_hash[h] = d
+            if ws_id:
+                existing_by_ws_hash[(ws_id, h)] = d
         t = (d.get("title") or "").strip().lower()
         if t:
             existing_by_title[t] = d
+            if ws_id:
+                existing_by_ws_title[(ws_id, t)] = d
 
     print(
-        f"Existing workspace documents: {len(existing_docs)} "
+        f"Existing visible documents: {len(existing_docs)} "
         f"(READY={sum(1 for d in existing_docs if d.get('status') == 'READY')})",
         flush=True,
     )
@@ -569,14 +664,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     def _run(pair: Tuple[int, Dict[str, Any], Path]) -> UploadResult:
         nonlocal completed
         idx, entry, fpath = pair
+        target_ws = (
+            None
+            if args.single_workspace or len(workspaces_by_slug) <= 1
+            else resolve_target_workspace(entry, workspaces_by_slug, workspaces_by_name)
+        )
         res = process_one(
             idx=idx,
             total=total,
             entry=entry,
             file_path=fpath,
             client=client,
+            existing_by_ws_hash=existing_by_ws_hash,
+            existing_by_ws_title=existing_by_ws_title,
             existing_by_hash=existing_by_hash,
             existing_by_title=existing_by_title,
+            target_workspace=target_ws,
             poll_interval=args.poll_interval,
             poll_timeout=args.poll_timeout,
             retry_failed=args.retry_failed,
@@ -585,9 +688,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         with print_lock:
             completed += 1
             extra = f" err={res.error}" if res.error else ""
+            ws_tag = f" [{res.workspace_label}]" if res.workspace_label else ""
             print(
                 f"[{completed:02d}/{total:02d}] {res.status:7s} chunks={res.chunks:4d} "
-                f"({res.elapsed_s:5.1f}s) {res.title}{extra}",
+                f"({res.elapsed_s:5.1f}s){ws_tag} {res.title}{extra}",
                 flush=True,
             )
         return res
@@ -620,6 +724,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(
                 json.dumps(
                     {
+                        "globalScope": overview.get("globalScope"),
+                        "workspaceCount": overview.get("workspaceCount"),
                         "totalDocuments": overview.get("totalDocuments"),
                         "readyDocuments": overview.get("readyDocuments"),
                         "processingDocuments": overview.get("processingDocuments"),

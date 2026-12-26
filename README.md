@@ -58,7 +58,7 @@ Every agent run transitions strictly through `AgentStateMachine` (`CREATED` -> `
 
 | Layer | Capabilities | Technologies |
 | :--- | :--- | :--- |
-| **Multi-Tenant Auth & RBAC** | Workspace isolation on every query, `ADMIN`/`MEMBER` roles, 6 departments (`GENERAL`, `FINANCE`, `HR`, `LEGAL`, `SUPPORT`, `ENGINEERING`), 3 document access tiers (`ALL_EMPLOYEES`, `FINANCE`, `ADMIN_ONLY`), user management | Spring Security, JJWT 0.12.6, BCrypt |
+| **Multi-Tenant Auth & RBAC** | Strict workspace isolation on every query (12 independent enterprise tenants), 3 roles (`GLOBAL_ADMIN`, `ADMIN`, `MEMBER`), 6 departments (`GENERAL`, `FINANCE`, `HR`, `LEGAL`, `SUPPORT`, `ENGINEERING`), 3 document access tiers (`ALL_EMPLOYEES`, `FINANCE`, `ADMIN_ONLY`), cross-tenant Global Admin view & privilege-escalation guards | Spring Security, JJWT 0.12.6, BCrypt |
 | **Document Ingestion** | Multipart upload (`.pdf`, `.docx`, `.txt`, `.md`), SHA-256 content deduplication, `Idempotency-Key`, `@Async` pipeline (`PENDING -> PARSING -> CHUNKING -> EMBEDDING -> READY \| FAILED`), retry, permission-checked chunk explorer | Apache PDFBox 3.0.4, Apache POI 5.4.1, Semantic Overlapping Chunker |
 | **Hybrid RAG & Anti-Hallucination** | `HYBRID` / `VECTOR` / `KEYWORD` retrieval, CJK+Latin BM25 lexical scoring + Cosine vector search fused via Reciprocal Rank Fusion (RRF) + `LexicalBoostReranker`, mandatory workspace/RBAC pre-filter, numbered `[1]` citations, strict `grounded=false` refusal (`无法确认`), `retrieval_logs` | PostgreSQL 16, `pgvector` (`PgVectorStore`) + automatic `JdbcCosineVectorStore` fallback |
 | **Production Agent & Streaming** | 10-state finite state machine, 4 JSON-Schema-validated tools, step traces, bounded timeout & exponential backoff retries, idempotency records, interrupt/resume, ADMIN approval gate, real SSE streaming (`status`, `citations`, `token`, `approval_required`, `done`, `error`), token & USD cost accounting | Spring Web `SseEmitter`, `RestClient`, Flyway (12 tables) |
@@ -126,13 +126,15 @@ Copy [`.env.example`](.env.example) for local use. **Never commit real API keys,
 | `JWT_SECRET` | `<32+ char random string>` | **Yes** | 256-bit HMAC signing key for stateless JWTs |
 | `JWT_EXPIRATION_MS` | `86400000` | No | Access token TTL in ms (24h) |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,https://knowledge.tmakerchima.cn` | **Yes** | Allowed frontend origins |
-| `AI_PROVIDER` | `openai` | **Yes** | `openai` (any OpenAI-compatible provider) or `local-test` (offline preview/CI) |
-| `AI_API_KEY` | `<your-api-key>` | **Yes** (`openai`) | API key for OpenAI / DeepSeek / Qwen / OpenRouter / OneAPI. Missing key returns `503 AI_NOT_CONFIGURED` |
-| `AI_BASE_URL` | `https://api.openai.com/v1` | Yes (`openai`) | OpenAI-compatible base URL |
-| `AI_CHAT_MODEL` | `gpt-4o-mini` | Yes (`openai`) | Chat completion model |
-| `AI_EMBEDDING_MODEL` | `text-embedding-3-small` | Yes (`openai`) | Embedding model |
+| `AI_PROVIDER` | `auto` | **Yes** | `auto` (activates live OpenAI-compatible chat when `AI_API_KEY` is set, else `local-test`), `openai` (strict 503 if blank), or `local-test` |
+| `AI_EMBEDDING_PROVIDER` | `local-test` | No | `auto`, `openai`, or `local-test` (use `local-test` with DeepSeek, which omits `/v1/embeddings`) |
+| `AI_API_KEY` | `<your-api-key>` | **Yes** (live LLM) | API key for DeepSeek / OpenAI / Qwen / OpenRouter / OneAPI (never commit to Git) |
+| `AI_BASE_URL` | `https://api.deepseek.com/v1` | Yes (live LLM) | OpenAI-compatible base URL |
+| `AI_CHAT_MODEL` | `deepseek-flash` | Yes (live LLM) | Chat completion model |
+| `AI_EMBEDDING_MODEL` | `text-embedding-3-small` | No | Embedding model (used when `AI_EMBEDDING_PROVIDER=openai`) |
+| `AI_PROMPT_COST_PER_1K` / `AI_COMPLETION_COST_PER_1K` | `0.00014` / `0.00028` | No | Cost estimation rates (USD per 1K tokens) |
 | `AI_TIMEOUT_SECONDS` / `AI_MAX_RETRIES` | `30` / `2` | No | Request timeout & bounded exponential backoff retries on `429`/`5xx` |
-| `APP_DEMO_SEED_ENABLED` | `false` | No | Opt-in demo workspace & 5 policy docs seeder (requires `DEMO_*_PASSWORD`) |
+| `APP_DEMO_SEED_ENABLED` | `false` | No | Opt-in demo workspace & 5 policy docs seeder (requires `DEMO_ADMIN_PASSWORD`; optional `DEMO_GLOBAL_ADMIN_PASSWORD`) |
 
 ### Frontend Variables (Local & Vercel)
 
@@ -169,18 +171,27 @@ In addition to the 5 built-in bilingual policy documents in [`demo-docs/`](demo-
 | **Stripe Inc.** | Official Security & Compliance Docs | 1 | 31 | PCI-DSS, TLS/Encryption & Compliance Controls |
 | **Total (`corpus/manifest.json`)** | **RBAC: 37 `ALL_EMPLOYEES` · 7 `FINANCE` · 4 `ADMIN_ONLY`** | **48** | **2,503** | **0.98 MB cleaned Markdown · exact official source attribution** |
 
+### 4-Tier Multi-Tenant Demo Accounts (`APP_DEMO_SEED_ENABLED=true`)
+
+| Account Email | Role | Tenant Scope | Accessible Documents |
+| :--- | :--- | :--- | :--- |
+| `global-admin@knowledge.demo` | `GLOBAL_ADMIN` | Global Platform (all 12 enterprises) | **53 docs / 2,551 chunks** across all 12 independent company workspaces |
+| `admin@starlinktech.demo` | `ADMIN` | `星辰智联科技有限公司` ONLY | **5 docs / 48 chunks** (`ALL_EMPLOYEES` + `FINANCE` + `ADMIN_ONLY`; 0 cross-tenant hits) |
+| `finance@starlinktech.demo` | `MEMBER` (`FINANCE`) | `星辰智联科技有限公司` ONLY | **4 docs** (`ALL_EMPLOYEES` + `FINANCE`) |
+| `member@starlinktech.demo` | `MEMBER` (`ENGINEERING`) | `星辰智联科技有限公司` ONLY | **3 docs** (`ALL_EMPLOYEES` only) |
+
 ### Bulk Ingestion via Idempotent Python Uploader
 
 ```bash
 python scripts/ingest_corpus.py \
   --api-base https://<your-backend-host> \
-  --email admin@starlinktech.demo \
-  --password "<ADMIN_PASSWORD>" \
+  --email global-admin@knowledge.demo \
+  --password "<GLOBAL_ADMIN_PASSWORD>" \
   --manifest corpus/manifest.json \
   --concurrency 2
 ```
 
-The script deduplicates by content hash/title, sends deterministic `Idempotency-Key` headers, retries transient `502`/`503`/`504` responses, polls each document to `READY`, and prints final `/api/v1/admin/overview` document and chunk totals.
+When authenticated as `GLOBAL_ADMIN`, the script resolves each company's independent enterprise workspace via `GET /api/v1/workspaces` and uploads each handbook with `targetWorkspaceId` (keeping all 11 global enterprises strictly isolated from `星辰智联科技有限公司`), deduplicates by content hash/title, sends deterministic `Idempotency-Key` headers, retries transient `502`/`503`/`504` responses, polls each document to `READY`, and prints final `/api/v1/admin/overview` totals.
 
 ---
 
@@ -198,8 +209,8 @@ All automated tests, security audits, and live cloud full-stack E2E checks passe
 
 | Suite / Benchmark | Result | Details |
 | :--- | :---: | :--- |
-| Backend Maven Tests (`mvn test -B`) | **18 / 18 PASS** | 8 test suites (Auth/Tenant, Document/RBAC, Agent Engineering, OpenAI Client Mock HTTP, Retrieval/Admin, `PgVectorStore` batch/flush unit tests, 2,400-chunk scale benchmark, 18-case RAG Eval) |
-| Frontend Vitest + Build (`npm test`, `npm run build`) | **23 / 23 PASS** | 6 test suites, `vue-tsc --noEmit` 0 errors, Vite production build clean |
+| Backend Maven Tests (`mvn test -B`) | **21 / 21 PASS** | 10 test suites (Auth/Tenant, Document/RBAC, Agent Engineering, OpenAI Client Mock HTTP, DeepSeek Split Chat/Embedding Provider, `GLOBAL_ADMIN` 12-Tenant Isolation & Live Re-homing, Retrieval/Admin, `PgVectorStore` batch/flush unit tests, 2,400-chunk scale benchmark, 18-case RAG Eval) |
+| Frontend Vitest + Build (`npm test`, `npm run build`) | **34 / 34 PASS** | 8 test suites, `vue-tsc --noEmit` 0 errors, Vite production build clean |
 | 18-Case RAG & Security Benchmark (`eval/eval-dataset.json`) | **18 / 18 PASS** | Verified both locally AND live on Render PostgreSQL 16 native `pgvector`: `groundedAccuracy=100%`, `citationAccuracy=100%`, `unanswerableRefusalRate=100%`, `rbacLeakCount=0`, `crossTenantLeakCount=0` *(executed with `AI_PROVIDER=local-test`)* |
 | Live Cloud E2E & Browser UI Audit (`https://knowledge.tmakerchima.cn`) | **0 Errors** | Verified live HTTPS TLS, Render CORS, native `pgvector` `VECTOR`/`HYBRID`/`KEYWORD`, SSE streaming, refusal, RBAC, approval gate, and Headless Chrome across views with 0 console/page/network errors |
 
