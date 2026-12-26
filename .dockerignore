@@ -5,6 +5,8 @@
 .vercel/
 .railway/
 frontend/
+corpus/
+scripts/
 backend/target/
 backend/uploads/
 backend/data/

@@ -1,0 +1,719 @@
+{
+  "schemaVersion": "1.0",
+  "documentsDir": "enterprise-public",
+  "summary": {
+    "documentCount": 48,
+    "estimatedTotalChunks": 2503,
+    "totalCharCount": 1014562,
+    "totalFileSizeBytes": 1027179,
+    "totalFileSizeMB": 0.98,
+    "chunkerConfig": {
+      "chunkSize": 650,
+      "chunkOverlap": 120
+    },
+    "maxSectionHeadingLength": 115,
+    "accessLevelDistribution": {
+      "ADMIN_ONLY": {
+        "count": 4,
+        "percent": 8.3
+      },
+      "ALL_EMPLOYEES": {
+        "count": 37,
+        "percent": 77.1
+      },
+      "FINANCE": {
+        "count": 7,
+        "percent": 14.6
+      }
+    },
+    "byCompany": {
+      "GitLab Inc.": {
+        "documents": 19,
+        "chunks": 992,
+        "chars": 397600
+      },
+      "GitHub Inc.": {
+        "documents": 5,
+        "chunks": 284,
+        "chars": 110318
+      },
+      "Microsoft Corporation": {
+        "documents": 5,
+        "chunks": 263,
+        "chars": 101075
+      },
+      "Google LLC": {
+        "documents": 3,
+        "chunks": 251,
+        "chars": 106576
+      },
+      "PostHog Inc.": {
+        "documents": 5,
+        "chunks": 224,
+        "chars": 92989
+      },
+      "Basecamp / 37signals": {
+        "documents": 4,
+        "chunks": 206,
+        "chars": 89485
+      },
+      "Apple Inc.": {
+        "documents": 2,
+        "chunks": 127,
+        "chars": 54004
+      },
+      "Atlassian Corporation": {
+        "documents": 1,
+        "chunks": 53,
+        "chars": 21232
+      },
+      "Amazon.com Inc.": {
+        "documents": 2,
+        "chunks": 37,
+        "chars": 14811
+      },
+      "Netflix Inc.": {
+        "documents": 1,
+        "chunks": 35,
+        "chars": 14216
+      },
+      "Stripe Inc.": {
+        "documents": 1,
+        "chunks": 31,
+        "chars": 12256
+      }
+    },
+    "byCategory": {
+      "ENGINEERING": {
+        "documents": 8,
+        "chunks": 464
+      },
+      "HR": {
+        "documents": 6,
+        "chunks": 322
+      },
+      "COMPLIANCE": {
+        "documents": 5,
+        "chunks": 305
+      },
+      "BENEFITS": {
+        "documents": 4,
+        "chunks": 229
+      },
+      "LEGAL": {
+        "documents": 4,
+        "chunks": 229
+      },
+      "SECURITY": {
+        "documents": 4,
+        "chunks": 193
+      },
+      "CULTURE": {
+        "documents": 5,
+        "chunks": 184
+      },
+      "REMOTE": {
+        "documents": 3,
+        "chunks": 143
+      },
+      "TRAVEL_EXPENSE": {
+        "documents": 2,
+        "chunks": 110
+      },
+      "INCIDENT": {
+        "documents": 2,
+        "chunks": 104
+      },
+      "FINANCE": {
+        "documents": 2,
+        "chunks": 95
+      },
+      "SUPPORT": {
+        "documents": 2,
+        "chunks": 93
+      },
+      "PROCUREMENT": {
+        "documents": 1,
+        "chunks": 32
+      }
+    }
+  },
+  "documents": [
+    {
+      "filename": "01-gitlab-values-operating-principles-and-mission.md",
+      "title": "[GitLab] 企业核心价值观、运营原则与使命手册 (Values, Operating Principles & Mission)",
+      "company": "GitLab Inc.",
+      "category": "CULTURE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/company/operating-principles/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 20629,
+      "fileSizeBytes": 20899,
+      "estimatedChunks": 47
+    },
+    {
+      "filename": "02-gitlab-all-remote-guide.md",
+      "title": "[GitLab] 全远程办公与手册优先制度指南 (All-Remote & Handbook-First Guide)",
+      "company": "GitLab Inc.",
+      "category": "REMOTE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/company/culture/all-remote/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 14093,
+      "fileSizeBytes": 14307,
+      "estimatedChunks": 30
+    },
+    {
+      "filename": "03-gitlab-remote-management-and-culture.md",
+      "title": "[GitLab] 远程团队管理与企业文化建设指南 (Remote Management & Culture)",
+      "company": "GitLab Inc.",
+      "category": "REMOTE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/company/culture/all-remote/being-a-great-remote-manager/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 24361,
+      "fileSizeBytes": 24584,
+      "estimatedChunks": 55
+    },
+    {
+      "filename": "04-gitlab-travel-and-expense-policy.md",
+      "title": "[GitLab] 全球差旅与费用报销制度 (Travel, Expenses & Spending Policy)",
+      "company": "GitLab Inc.",
+      "category": "TRAVEL_EXPENSE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/finance/expenses/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 31228,
+      "fileSizeBytes": 31443,
+      "estimatedChunks": 79
+    },
+    {
+      "filename": "05-gitlab-paid-time-off-and-leave.md",
+      "title": "[GitLab] 带薪休假、年假与各类假期管理制度 (Paid Time Off & Leave Policy)",
+      "company": "GitLab Inc.",
+      "category": "BENEFITS",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/people-group/time-off-and-absence/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 23292,
+      "fileSizeBytes": 23608,
+      "estimatedChunks": 56
+    },
+    {
+      "filename": "06-gitlab-employee-onboarding-guide.md",
+      "title": "[GitLab] 新员工入职流程与导师制度手册 (Onboarding & Buddy Program)",
+      "company": "GitLab Inc.",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/people-group/general-onboarding/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 20605,
+      "fileSizeBytes": 20809,
+      "estimatedChunks": 49
+    },
+    {
+      "filename": "07-gitlab-benefits-and-parental-leave.md",
+      "title": "[GitLab] 全球员工福利与育儿假指南 (Global Benefits & Parental Leave)",
+      "company": "GitLab Inc.",
+      "category": "BENEFITS",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/total-rewards/benefits/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 24171,
+      "fileSizeBytes": 24386,
+      "estimatedChunks": 64
+    },
+    {
+      "filename": "08-gitlab-learning-and-performance-feedback.md",
+      "title": "[GitLab] 员工学习发展与 360 度绩效反馈制度 (Learning & 360 Feedback)",
+      "company": "GitLab Inc.",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/people-group/learning-and-development/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 22025,
+      "fileSizeBytes": 22223,
+      "estimatedChunks": 55
+    },
+    {
+      "filename": "09-gitlab-diversity-inclusion-and-anti-harassment.md",
+      "title": "[GitLab] 多元包容与反骚扰职场行为政策 (DIB & Anti-Harassment Policy)",
+      "company": "GitLab Inc.",
+      "category": "CULTURE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/company/culture/inclusion/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 22252,
+      "fileSizeBytes": 22470,
+      "estimatedChunks": 60
+    },
+    {
+      "filename": "10-gitlab-communication-and-async-guidelines.md",
+      "title": "[GitLab] 企业沟通规范与异步协作制度 (Communication & Confidentiality)",
+      "company": "GitLab Inc.",
+      "category": "REMOTE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/communication/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 23104,
+      "fileSizeBytes": 23304,
+      "estimatedChunks": 58
+    },
+    {
+      "filename": "11-gitlab-leadership-coaching-and-trust.md",
+      "title": "[GitLab] 领导力原则、团队辅导与授权管理手册 (Leadership & Coaching)",
+      "company": "GitLab Inc.",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/leadership/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 21179,
+      "fileSizeBytes": 21371,
+      "estimatedChunks": 52
+    },
+    {
+      "filename": "12-gitlab-engineering-code-review-guidelines.md",
+      "title": "[GitLab] 研发代码评审流程与质量标准 (Code Review Guidelines)",
+      "company": "GitLab Inc.",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/engineering/workflow/code-review/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 16256,
+      "fileSizeBytes": 16437,
+      "estimatedChunks": 40
+    },
+    {
+      "filename": "13-gitlab-incident-management-guide.md",
+      "title": "[GitLab] 生产事故应急响应与复盘流程手册 (Incident Management)",
+      "company": "GitLab Inc.",
+      "category": "INCIDENT",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/engineering/infrastructure-platforms/incident-management/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 19535,
+      "fileSizeBytes": 19765,
+      "estimatedChunks": 51
+    },
+    {
+      "filename": "14-gitlab-customer-support-workflows.md",
+      "title": "[GitLab] 全球客户技术支持流程与服务渠道手册 (Customer Support)",
+      "company": "GitLab Inc.",
+      "category": "SUPPORT",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/support/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 18894,
+      "fileSizeBytes": 19096,
+      "estimatedChunks": 51
+    },
+    {
+      "filename": "15-gitlab-compensation-and-payroll-policy.md",
+      "title": "[GitLab] 全球薪酬原则与薪资发放制度 (Compensation & Payroll Policy)",
+      "company": "GitLab Inc.",
+      "category": "FINANCE",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/total-rewards/compensation/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 13070,
+      "fileSizeBytes": 13291,
+      "estimatedChunks": 33
+    },
+    {
+      "filename": "16-gitlab-procurement-and-vendor-management.md",
+      "title": "[GitLab] 企业采购与供应商准入管理制度 (Procurement & Vendor Policy)",
+      "company": "GitLab Inc.",
+      "category": "PROCUREMENT",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/finance/procurement/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 13686,
+      "fileSizeBytes": 13906,
+      "estimatedChunks": 32
+    },
+    {
+      "filename": "17-gitlab-accounts-payable-and-corporate-cards.md",
+      "title": "[GitLab] 应付账款、企业信用卡与虚拟卡支付制度 (Accounts Payable & Corp Cards)",
+      "company": "GitLab Inc.",
+      "category": "FINANCE",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/finance/accounts-payable/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 22951,
+      "fileSizeBytes": 23193,
+      "estimatedChunks": 62
+    },
+    {
+      "filename": "18-gitlab-security-access-and-data-classification.md",
+      "title": "[GitLab] 信息安全、访问权限与数据分级标准 (Security & Access Control)",
+      "company": "GitLab Inc.",
+      "category": "SECURITY",
+      "accessLevel": "ADMIN_ONLY",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/security/security-and-technology-policies/access-management-policy/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 22408,
+      "fileSizeBytes": 22723,
+      "estimatedChunks": 64
+    },
+    {
+      "filename": "19-gitlab-legal-ethics-fraud-and-ai-governance.md",
+      "title": "[GitLab] 法务合规、反舞弊治理与 AI 伦理准则 (Ethics, Legal & AI Policy)",
+      "company": "GitLab Inc.",
+      "category": "LEGAL",
+      "accessLevel": "ADMIN_ONLY",
+      "sourceUrl": "https://handbook.gitlab.com/handbook/legal/ethics-compliance-program/",
+      "license": "CC BY-SA 4.0 (GitLab Public Handbook)",
+      "charCount": 23861,
+      "fileSizeBytes": 24127,
+      "estimatedChunks": 54
+    },
+    {
+      "filename": "20-basecamp-benefits-perks-vacations-and-leave.md",
+      "title": "[Basecamp / 37signals] 员工福利、年假休假与离职补偿手册 (Benefits, Vacations & Leave)",
+      "company": "Basecamp / 37signals",
+      "category": "BENEFITS",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/basecamp/handbook/blob/master/benefits-and-perks.md",
+      "license": "CC BY 4.0 (Basecamp / 37signals Open Employee Handbook)",
+      "charCount": 21980,
+      "fileSizeBytes": 22286,
+      "estimatedChunks": 54
+    },
+    {
+      "filename": "21-basecamp-how-we-work-onboarding-and-it.md",
+      "title": "[Basecamp / 37signals] 工作方式、入职指南与办公设备管理手册 (How We Work & IT)",
+      "company": "Basecamp / 37signals",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/basecamp/handbook/blob/master/how-we-work.md",
+      "license": "CC BY 4.0 (Basecamp / 37signals Open Employee Handbook)",
+      "charCount": 21482,
+      "fileSizeBytes": 21930,
+      "estimatedChunks": 52
+    },
+    {
+      "filename": "22-basecamp-career-progression-and-role-titles.md",
+      "title": "[Basecamp / 37signals] 职业晋升体系与研发设计运维职级手册 (Careers & Role Titles)",
+      "company": "Basecamp / 37signals",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/basecamp/handbook/blob/master/making-a-career.md",
+      "license": "CC BY 4.0 (Basecamp / 37signals Open Employee Handbook)",
+      "charCount": 26480,
+      "fileSizeBytes": 26762,
+      "estimatedChunks": 58
+    },
+    {
+      "filename": "23-basecamp-customer-support-role-standards.md",
+      "title": "[Basecamp / 37signals] 客户支持团队职级与服务标准手册 (Customer Support Titles)",
+      "company": "Basecamp / 37signals",
+      "category": "SUPPORT",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/basecamp/handbook/blob/master/titles-for-support.md",
+      "license": "CC BY 4.0 (Basecamp / 37signals Open Employee Handbook)",
+      "charCount": 19543,
+      "fileSizeBytes": 19773,
+      "estimatedChunks": 42
+    },
+    {
+      "filename": "24-google-code-of-conduct.md",
+      "title": "[Google] 官方商业行为准则 (Google Code of Conduct)",
+      "company": "Google LLC",
+      "category": "COMPLIANCE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://abc.xyz/investor/code-of-conduct/",
+      "license": "Official Public Corporate Governance Policy (Alphabet / Google)",
+      "charCount": 43662,
+      "fileSizeBytes": 44258,
+      "estimatedChunks": 102
+    },
+    {
+      "filename": "25-google-code-review-developer-guide.md",
+      "title": "[Google] 工程实践手册：代码提交与变更规范 (CL Author's Guide)",
+      "company": "Google LLC",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/google/eng-practices/tree/master/review/developer",
+      "license": "CC BY 3.0 (Google Engineering Practices Documentation)",
+      "charCount": 30067,
+      "fileSizeBytes": 30289,
+      "estimatedChunks": 72
+    },
+    {
+      "filename": "26-google-code-review-reviewer-guide.md",
+      "title": "[Google] 工程实践手册：如何开展高质量代码评审 (Code Reviewer's Guide)",
+      "company": "Google LLC",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/google/eng-practices/tree/master/review/reviewer",
+      "license": "CC BY 3.0 (Google Engineering Practices Documentation)",
+      "charCount": 32847,
+      "fileSizeBytes": 33101,
+      "estimatedChunks": 77
+    },
+    {
+      "filename": "27-apple-business-conduct-workplace-and-ip.md",
+      "title": "[Apple] 商业行为准则（上）：职场规范、AI 合规与知识产权保护 (Business Conduct Part 1)",
+      "company": "Apple Inc.",
+      "category": "COMPLIANCE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://www.apple.com/compliance/pdfs/Business-Conduct-Policy.pdf",
+      "license": "Official Public Compliance Policy (Apple Inc., Feb 2026)",
+      "charCount": 24200,
+      "fileSizeBytes": 24592,
+      "estimatedChunks": 56
+    },
+    {
+      "filename": "28-apple-business-conduct-conflicts-gifts-and-integrity.md",
+      "title": "[Apple] 商业行为准则（下）：利益冲突、礼品反贿赂与商业诚信 (Business Conduct Part 2)",
+      "company": "Apple Inc.",
+      "category": "COMPLIANCE",
+      "accessLevel": "ADMIN_ONLY",
+      "sourceUrl": "https://www.apple.com/compliance/pdfs/Business-Conduct-Policy.pdf",
+      "license": "Official Public Compliance Policy (Apple Inc., Feb 2026)",
+      "charCount": 29804,
+      "fileSizeBytes": 30162,
+      "estimatedChunks": 71
+    },
+    {
+      "filename": "29-netflix-culture-memo.md",
+      "title": "[Netflix] 官方企业文化备忘录与 Keeper Test 准则 (Netflix Culture Memo)",
+      "company": "Netflix Inc.",
+      "category": "CULTURE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://jobs.netflix.com/culture",
+      "license": "Official Public Corporate Culture Document (Netflix Inc.)",
+      "charCount": 14216,
+      "fileSizeBytes": 14635,
+      "estimatedChunks": 35
+    },
+    {
+      "filename": "30-amazon-leadership-principles.md",
+      "title": "[Amazon] 亚马逊 16 条领导力准则 (Amazon Leadership Principles)",
+      "company": "Amazon.com Inc.",
+      "category": "CULTURE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://www.aboutamazon.com/about-us/leadership-principles",
+      "license": "Official Public Corporate Culture Document (Amazon.com Inc.)",
+      "charCount": 6647,
+      "fileSizeBytes": 6903,
+      "estimatedChunks": 18
+    },
+    {
+      "filename": "31-amazon-code-of-business-conduct-and-ethics.md",
+      "title": "[Amazon] 亚马逊商业行为与职业道德准则 (Code of Business Conduct & Ethics)",
+      "company": "Amazon.com Inc.",
+      "category": "COMPLIANCE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://ir.aboutamazon.com/corporate-governance/documents-and-charters/code-of-business-conduct-and-ethics/default.aspx",
+      "license": "Official Public Corporate Governance Document (Amazon.com Inc.)",
+      "charCount": 8164,
+      "fileSizeBytes": 8392,
+      "estimatedChunks": 19
+    },
+    {
+      "filename": "32-microsoft-engineering-fundamentals-and-code-reviews.md",
+      "title": "[Microsoft] 微软工程基础检查清单与代码评审指南 (Engineering & Code Reviews)",
+      "company": "Microsoft Corporation",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/microsoft/code-with-engineering-playbook/tree/main/docs/code-reviews",
+      "license": "MIT License (Microsoft Code With Engineering Playbook)",
+      "charCount": 19693,
+      "fileSizeBytes": 19901,
+      "estimatedChunks": 51
+    },
+    {
+      "filename": "33-microsoft-security-and-threat-modeling.md",
+      "title": "[Microsoft] 微软安全工程实践与威胁建模指南 (Security & Threat Modeling)",
+      "company": "Microsoft Corporation",
+      "category": "SECURITY",
+      "accessLevel": "ADMIN_ONLY",
+      "sourceUrl": "https://github.com/microsoft/code-with-engineering-playbook/tree/main/docs/security",
+      "license": "MIT License (Microsoft Code With Engineering Playbook)",
+      "charCount": 18702,
+      "fileSizeBytes": 18930,
+      "estimatedChunks": 46
+    },
+    {
+      "filename": "34-microsoft-cicd-and-release-engineering.md",
+      "title": "[Microsoft] 微软持续集成与持续交付工程规范 (CI/CD Playbook)",
+      "company": "Microsoft Corporation",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/microsoft/code-with-engineering-playbook/tree/main/docs/CI-CD",
+      "license": "MIT License (Microsoft Code With Engineering Playbook)",
+      "charCount": 20946,
+      "fileSizeBytes": 21180,
+      "estimatedChunks": 58
+    },
+    {
+      "filename": "35-microsoft-automated-testing-and-qa-planning.md",
+      "title": "[Microsoft] 微软自动化测试体系与测试规划指南 (Automated Testing Playbook)",
+      "company": "Microsoft Corporation",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/microsoft/code-with-engineering-playbook/tree/main/docs/automated-testing",
+      "license": "MIT License (Microsoft Code With Engineering Playbook)",
+      "charCount": 21427,
+      "fileSizeBytes": 21653,
+      "estimatedChunks": 53
+    },
+    {
+      "filename": "36-microsoft-agile-ceremonies-and-observability.md",
+      "title": "[Microsoft] 微软敏捷研发仪式与系统可观测性规范 (Agile & Observability)",
+      "company": "Microsoft Corporation",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/microsoft/code-with-engineering-playbook/tree/main/docs/agile-development",
+      "license": "MIT License (Microsoft Code With Engineering Playbook)",
+      "charCount": 20307,
+      "fileSizeBytes": 20549,
+      "estimatedChunks": 55
+    },
+    {
+      "filename": "37-github-anti-bribery-gifts-and-modern-slavery-policy.md",
+      "title": "[GitHub] 反贿赂声明、礼品招待与供应链合规政策 (Anti-Bribery & Gifts Policy)",
+      "company": "GitHub Inc.",
+      "category": "COMPLIANCE",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://github.com/github/docs/tree/main/content/site-policy/github-company-policies",
+      "license": "CC BY 4.0 (GitHub Official Site Policies)",
+      "charCount": 22787,
+      "fileSizeBytes": 23139,
+      "estimatedChunks": 57
+    },
+    {
+      "filename": "38-github-acceptable-use-and-community-conduct.md",
+      "title": "[GitHub] 平台可接受使用规范与社区行为准则 (Acceptable Use & Conduct)",
+      "company": "GitHub Inc.",
+      "category": "LEGAL",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/github/docs/tree/main/content/site-policy/acceptable-use-policies",
+      "license": "CC BY 4.0 (GitHub Official Site Policies)",
+      "charCount": 23468,
+      "fileSizeBytes": 23710,
+      "estimatedChunks": 57
+    },
+    {
+      "filename": "39-github-security-sirt-and-disclosure-policy.md",
+      "title": "[GitHub] 安全应急响应团队（SIRT）与漏洞协同披露政策 (Security & SIRT RFC-2350)",
+      "company": "GitHub Inc.",
+      "category": "SECURITY",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/github/docs/tree/main/content/site-policy/security-policies",
+      "license": "CC BY 4.0 (GitHub Official Site Policies)",
+      "charCount": 15786,
+      "fileSizeBytes": 16026,
+      "estimatedChunks": 52
+    },
+    {
+      "filename": "40-github-general-privacy-statement.md",
+      "title": "[GitHub] 全球用户数据隐私保护声明 (General Privacy Statement)",
+      "company": "GitHub Inc.",
+      "category": "LEGAL",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/github/docs/blob/main/content/site-policy/privacy-policies/github-general-privacy-statement.md",
+      "license": "CC BY 4.0 (GitHub Official Site Policies)",
+      "charCount": 24195,
+      "fileSizeBytes": 24443,
+      "estimatedChunks": 59
+    },
+    {
+      "filename": "41-github-corporate-terms-of-service.md",
+      "title": "[GitHub] 企业级服务条款与商业授权合规协议 (Corporate Terms of Service)",
+      "company": "GitHub Inc.",
+      "category": "LEGAL",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://github.com/github/docs/blob/main/content/site-policy/github-terms/github-corporate-terms-of-service.md",
+      "license": "CC BY 4.0 (GitHub Official Site Policies)",
+      "charCount": 24082,
+      "fileSizeBytes": 24433,
+      "estimatedChunks": 59
+    },
+    {
+      "filename": "42-posthog-spending-money-travel-and-finance.md",
+      "title": "[PostHog] 费用支出、差旅报销与财务运营手册 (Spending Money & Finance)",
+      "company": "PostHog Inc.",
+      "category": "TRAVEL_EXPENSE",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://github.com/PostHog/posthog.com/blob/master/contents/handbook/people/spending-money.md",
+      "license": "MIT License (PostHog Public Company Handbook)",
+      "charCount": 12719,
+      "fileSizeBytes": 13000,
+      "estimatedChunks": 31
+    },
+    {
+      "filename": "43-posthog-compensation-equity-and-benefits.md",
+      "title": "[PostHog] 透明薪酬体系、期权激励与员工福利手册 (Compensation & Share Options)",
+      "company": "PostHog Inc.",
+      "category": "BENEFITS",
+      "accessLevel": "FINANCE",
+      "sourceUrl": "https://github.com/PostHog/posthog.com/blob/master/contents/handbook/people/compensation.mdx",
+      "license": "MIT License (PostHog Public Company Handbook)",
+      "charCount": 22484,
+      "fileSizeBytes": 22764,
+      "estimatedChunks": 55
+    },
+    {
+      "filename": "44-posthog-onboarding-time-off-and-grievances.md",
+      "title": "[PostHog] 员工入职、休假、离职与申诉管理手册 (Onboarding, Time Off & Grievances)",
+      "company": "PostHog Inc.",
+      "category": "HR",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/PostHog/posthog.com/blob/master/contents/handbook/people/onboarding.md",
+      "license": "MIT License (PostHog Public Company Handbook)",
+      "charCount": 24006,
+      "fileSizeBytes": 24256,
+      "estimatedChunks": 56
+    },
+    {
+      "filename": "45-posthog-communication-management-and-culture.md",
+      "title": "[PostHog] 企业价值观、沟通协作与小团队管理手册 (Culture, Comms & Management)",
+      "company": "PostHog Inc.",
+      "category": "CULTURE",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/PostHog/posthog.com/blob/master/contents/handbook/company/communication.md",
+      "license": "MIT License (PostHog Public Company Handbook)",
+      "charCount": 9791,
+      "fileSizeBytes": 10005,
+      "estimatedChunks": 24
+    },
+    {
+      "filename": "46-posthog-engineering-and-security-handbook.md",
+      "title": "[PostHog] 研发交付流程、代码评审与安全规范手册 (Engineering & Security)",
+      "company": "PostHog Inc.",
+      "category": "ENGINEERING",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://github.com/PostHog/posthog.com/blob/master/contents/handbook/engineering/development-process.md",
+      "license": "MIT License (PostHog Public Company Handbook)",
+      "charCount": 23989,
+      "fileSizeBytes": 24213,
+      "estimatedChunks": 58
+    },
+    {
+      "filename": "47-atlassian-incident-management-handbook.md",
+      "title": "[Atlassian] 官方事故应急管理与无指责复盘手册 (Incident Management Handbook)",
+      "company": "Atlassian Corporation",
+      "category": "INCIDENT",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://www.atlassian.com/incident-management/handbook",
+      "license": "Official Public Handbook (Atlassian Corporation)",
+      "charCount": 21232,
+      "fileSizeBytes": 21444,
+      "estimatedChunks": 53
+    },
+    {
+      "filename": "48-stripe-security-and-compliance-guide.md",
+      "title": "[Stripe] 支付安全架构、PCI-DSS 合规与数据加密指南 (Security & Compliance)",
+      "company": "Stripe Inc.",
+      "category": "SECURITY",
+      "accessLevel": "ALL_EMPLOYEES",
+      "sourceUrl": "https://docs.stripe.com/security",
+      "license": "Official Public Technical & Compliance Documentation (Stripe Inc.)",
+      "charCount": 12256,
+      "fileSizeBytes": 12508,
+      "estimatedChunks": 31
+    }
+  ]
+}
