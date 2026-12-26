@@ -200,15 +200,16 @@ function inspectTab(msg: ChatMessage, tab: 'citations' | 'trace') {
 }
 
 onMounted(async () => {
-  await chat.fetchConversations().catch(() => {})
   const routeConvId =
     typeof route.params.conversationId === 'string' && route.params.conversationId
       ? route.params.conversationId
       : null
+  if (!routeConvId && !chat.streaming) {
+    chat.startNewChat()
+  }
+  await chat.fetchConversations().catch(() => {})
   if (routeConvId) {
     await chat.selectConversation(routeConvId).catch(() => {})
-  } else {
-    chat.startNewChat()
   }
 })
 </script>

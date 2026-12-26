@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
 import CitationTracePanel from '@/components/CitationTracePanel.vue'
 import ApprovalCard from '@/components/ApprovalCard.vue'
-import type { ApprovalRequest } from '@/types/api'
+import ChatView from '@/views/ChatView.vue'
+import { agentApi, chatApi, conversationsApi } from '@/api/endpoints'
+import { useChatStore } from '@/stores/chat'
+import type { ApprovalRequest, Conversation } from '@/types/api'
 
 describe('UI Components', () => {
   it('MarkdownRenderer emits citation-click when inline chip is clicked', async () => {
@@ -101,5 +106,74 @@ describe('UI Components', () => {
         }
       ]
     ])
+  })
+
+  it('ChatView does NOT abort an in-flight prompt when slow fetchConversations resolves over WAN', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/chat/:conversationId?', component: ChatView }]
+    })
+    await router.push('/chat')
+    await router.isReady()
+
+    let resolveConvs!: (value: Conversation[]) => void
+    const pendingConvs = new Promise<Conversation[]>((resolve) => {
+      resolveConvs = resolve
+    })
+    vi.spyOn(conversationsApi, 'list').mockReturnValueOnce(pendingConvs).mockResolvedValue([])
+    vi.spyOn(agentApi, 'getRun').mockResolvedValue({
+      id: 'run-wan',
+      conversationId: 'conv-wan',
+      userMessage: '公司的差旅住宿报销标准是多少？',
+      state: 'COMPLETED',
+      grounded: true,
+      finalAnswer: '一线城市 650 元/晚 [1]',
+      createdAt: '2026-01-01T00:00:00Z'
+    })
+
+    let emitStreamDone!: () => void
+    vi.spyOn(chatApi, 'stream').mockImplementationOnce(async (_body, handlers, options) => {
+      handlers.onEvent('status', { runId: 'run-wan', conversationId: 'conv-wan', state: 'RETRIEVING' }, '')
+      await new Promise<void>((resolve) => {
+        emitStreamDone = () => {
+          expect(options?.signal?.aborted).toBe(false)
+          handlers.onEvent('token', { runId: 'run-wan', delta: '一线城市 650 元/晚 [1]' }, '')
+          handlers.onEvent(
+            'done',
+            { conversationId: 'conv-wan', runId: 'run-wan', state: 'COMPLETED', grounded: true },
+            ''
+          )
+          resolve()
+        }
+      })
+    })
+
+    mount(ChatView, {
+      global: {
+        plugins: [pinia, router]
+      }
+    })
+
+    const chatStore = useChatStore()
+    // User immediately sends a message before slow GET /conversations finishes
+    const sendPromise = chatStore.sendMessage('公司的差旅住宿报销标准是多少？')
+    expect(chatStore.streaming).toBe(true)
+    expect(chatStore.messages).toHaveLength(2)
+
+    // Now the slow initial fetchConversations() resolves over WAN
+    resolveConvs([])
+    await flushPromises()
+
+    // Active stream & messages MUST remain intact (not aborted/cleared!)
+    expect(chatStore.streaming).toBe(true)
+    expect(chatStore.messages).toHaveLength(2)
+
+    emitStreamDone()
+    await sendPromise
+    expect(chatStore.messages[1].content).toContain('650')
+    vi.restoreAllMocks()
   })
 })
