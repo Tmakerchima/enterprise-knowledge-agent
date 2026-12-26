@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Sparkles,
@@ -11,13 +11,23 @@ import {
   Users,
   Info,
   Sun,
-  Moon
+  Moon,
+  CloudCog
 } from 'lucide-vue-next'
+import { healthApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useToastStore } from '@/stores/toast'
 import { ApiError } from '@/api/client'
 import { departmentLabel } from '@/utils/format'
+import {
+  COLD_START_MAX_AUTH_RETRIES,
+  COLD_START_POLL_INTERVAL_MS,
+  COLD_START_RETRY_DELAY_MS,
+  COLD_START_SLOW_THRESHOLD_MS,
+  isTransientColdStartError,
+  withColdStartRetry
+} from '@/utils/coldStart'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,10 +54,114 @@ const registerForm = reactive({
 const errorMessage = ref<string | null>(null)
 const fieldErrors = ref<Record<string, string>>({})
 
+// Cold-start warm-up & retry state (handles Render Free Tier idle spin-down gracefully)
+const backendWaking = ref(false)
+const backendReady = ref(false)
+const wakingElapsedSec = ref(0)
+const submitting = ref(false)
+const retryStatusText = ref<string | null>(null)
+
+let unmounted = false
+let warmupStartedAt = 0
+let slowThresholdTimer: ReturnType<typeof setTimeout> | null = null
+let elapsedTicker: ReturnType<typeof setInterval> | null = null
+let healthPollTimer: ReturnType<typeof setTimeout> | null = null
+let probingHealth = false
+
+const isBusy = computed(() => auth.loading || submitting.value)
+
 const redirectTarget = computed(() => {
   const r = route.query.redirect
   return typeof r === 'string' && r.startsWith('/') ? r : '/dashboard'
 })
+
+function clearWarmupTimers() {
+  if (slowThresholdTimer) {
+    clearTimeout(slowThresholdTimer)
+    slowThresholdTimer = null
+  }
+  if (elapsedTicker) {
+    clearInterval(elapsedTicker)
+    elapsedTicker = null
+  }
+  if (healthPollTimer) {
+    clearTimeout(healthPollTimer)
+    healthPollTimer = null
+  }
+}
+
+function enterWakingState(force = false) {
+  if (unmounted) return
+  if (force) {
+    backendReady.value = false
+    if (!backendWaking.value) {
+      warmupStartedAt = Date.now()
+    }
+  } else if (backendReady.value) {
+    return
+  }
+  if (!warmupStartedAt) {
+    warmupStartedAt = Date.now()
+  }
+  backendWaking.value = true
+  wakingElapsedSec.value = Math.max(1, Math.floor((Date.now() - warmupStartedAt) / 1000))
+  if (!elapsedTicker) {
+    elapsedTicker = setInterval(() => {
+      if (unmounted) return
+      wakingElapsedSec.value = Math.max(1, Math.floor((Date.now() - warmupStartedAt) / 1000))
+    }, 1000)
+  }
+}
+
+function scheduleNextHealthPoll() {
+  if (unmounted || backendReady.value || healthPollTimer) return
+  healthPollTimer = setTimeout(() => {
+    healthPollTimer = null
+    void probeBackendHealth()
+  }, COLD_START_POLL_INTERVAL_MS)
+}
+
+async function probeBackendHealth() {
+  if (unmounted || backendReady.value || probingHealth) return
+  probingHealth = true
+  try {
+    const res = await healthApi.getHealth()
+    if (unmounted) return
+    if (res && res.status === 'UP') {
+      auth.health = res
+      backendReady.value = true
+      backendWaking.value = false
+      clearWarmupTimers()
+      if (!auth.demoStatus?.enabled) {
+        void auth.fetchDemoStatus()
+      }
+      return
+    }
+    enterWakingState()
+    scheduleNextHealthPoll()
+  } catch {
+    if (unmounted) return
+    enterWakingState()
+    scheduleNextHealthPoll()
+  } finally {
+    probingHealth = false
+  }
+}
+
+function startBackendWarmup() {
+  if (unmounted || backendReady.value) return
+  warmupStartedAt = Date.now()
+  if (!slowThresholdTimer) {
+    slowThresholdTimer = setTimeout(() => {
+      slowThresholdTimer = null
+      if (!backendReady.value && !unmounted) {
+        enterWakingState()
+      }
+    }, COLD_START_SLOW_THRESHOLD_MS)
+  }
+  void probeBackendHealth()
+  void auth.fetchDemoStatus()
+}
 
 function switchTab(tab: 'login' | 'register') {
   activeTab.value = tab
@@ -63,30 +177,66 @@ function selectDemoEmail(email: string) {
 async function handleLogin() {
   errorMessage.value = null
   fieldErrors.value = {}
+  retryStatusText.value = null
   if (!loginForm.email.trim() || !loginForm.password) {
     errorMessage.value = '请输入邮箱和密码'
     return
   }
+
+  submitting.value = true
+  const slowSubmitTimer = setTimeout(() => {
+    if (submitting.value && !backendReady.value) {
+      enterWakingState()
+    }
+  }, COLD_START_SLOW_THRESHOLD_MS)
+
   try {
-    await auth.login({
-      email: loginForm.email.trim(),
-      password: loginForm.password
-    })
+    await withColdStartRetry(
+      () =>
+        auth.login({
+          email: loginForm.email.trim(),
+          password: loginForm.password
+        }),
+      {
+        maxRetries: COLD_START_MAX_AUTH_RETRIES,
+        retryDelayMs: COLD_START_RETRY_DELAY_MS,
+        shouldAbort: () => unmounted,
+        onRetry(attempt, maxRetries) {
+          enterWakingState(true)
+          scheduleNextHealthPoll()
+          retryStatusText.value = `正在等待云端后端唤醒并自动重试登录...（第 ${attempt}/${maxRetries} 次重试）`
+        }
+      }
+    )
+    backendReady.value = true
+    backendWaking.value = false
+    retryStatusText.value = null
+    clearWarmupTimers()
     toast.success('登录成功', `欢迎回来，${auth.user?.fullName || ''}`)
     await router.push(redirectTarget.value)
   } catch (err) {
-    if (err instanceof ApiError) {
+    if (isTransientColdStartError(err)) {
+      enterWakingState(true)
+      scheduleNextHealthPoll()
+      errorMessage.value =
+        '云端演示后端仍在冷启动唤醒中（Render 免费实例休眠唤醒约需 40–90 秒），请等待上方状态就绪后再点击登录。'
+    } else if (err instanceof ApiError) {
       errorMessage.value = err.message
       fieldErrors.value = err.validationErrors || {}
     } else {
       errorMessage.value = err instanceof Error ? err.message : '登录失败，请检查网络或服务状态'
     }
+  } finally {
+    clearTimeout(slowSubmitTimer)
+    submitting.value = false
+    retryStatusText.value = null
   }
 }
 
 async function handleRegister() {
   errorMessage.value = null
   fieldErrors.value = {}
+  retryStatusText.value = null
   if (
     !registerForm.workspaceName.trim() ||
     !registerForm.fullName.trim() ||
@@ -96,27 +246,66 @@ async function handleRegister() {
     errorMessage.value = '请填写完整信息，密码至少 8 位字符'
     return
   }
+
+  submitting.value = true
+  const slowSubmitTimer = setTimeout(() => {
+    if (submitting.value && !backendReady.value) {
+      enterWakingState()
+    }
+  }, COLD_START_SLOW_THRESHOLD_MS)
+
   try {
-    await auth.register({
-      workspaceName: registerForm.workspaceName.trim(),
-      fullName: registerForm.fullName.trim(),
-      email: registerForm.email.trim(),
-      password: registerForm.password
-    })
+    await withColdStartRetry(
+      () =>
+        auth.register({
+          workspaceName: registerForm.workspaceName.trim(),
+          fullName: registerForm.fullName.trim(),
+          email: registerForm.email.trim(),
+          password: registerForm.password
+        }),
+      {
+        maxRetries: COLD_START_MAX_AUTH_RETRIES,
+        retryDelayMs: COLD_START_RETRY_DELAY_MS,
+        shouldAbort: () => unmounted,
+        onRetry(attempt, maxRetries) {
+          enterWakingState(true)
+          scheduleNextHealthPoll()
+          retryStatusText.value = `正在等待云端后端唤醒并自动重试注册...（第 ${attempt}/${maxRetries} 次重试）`
+        }
+      }
+    )
+    backendReady.value = true
+    backendWaking.value = false
+    retryStatusText.value = null
+    clearWarmupTimers()
     toast.success('工作区创建成功', `已初始化企业工作区 ${registerForm.workspaceName}`)
     await router.push('/dashboard')
   } catch (err) {
-    if (err instanceof ApiError) {
+    if (isTransientColdStartError(err)) {
+      enterWakingState(true)
+      scheduleNextHealthPoll()
+      errorMessage.value =
+        '云端演示后端仍在冷启动唤醒中（Render 免费实例休眠唤醒约需 40–90 秒），请等待上方状态就绪后再点击注册。'
+    } else if (err instanceof ApiError) {
       errorMessage.value = err.message
       fieldErrors.value = err.validationErrors || {}
     } else {
       errorMessage.value = err instanceof Error ? err.message : '注册失败，请重试'
     }
+  } finally {
+    clearTimeout(slowSubmitTimer)
+    submitting.value = false
+    retryStatusText.value = null
   }
 }
 
 onMounted(() => {
-  void auth.fetchDemoStatus()
+  startBackendWarmup()
+})
+
+onUnmounted(() => {
+  unmounted = true
+  clearWarmupTimers()
 })
 </script>
 
@@ -227,9 +416,28 @@ onMounted(() => {
             />
           </div>
 
-          <button type="submit" class="btn-primary w-full py-2.5" :disabled="auth.loading">
-            <Loader2 v-if="auth.loading" class="h-4 w-4 animate-spin" />
-            登录工作区
+          <!-- Calm Render Cold-Start Wake-Up Status Banner -->
+          <div
+            v-if="backendWaking || retryStatusText"
+            class="flex items-start gap-2.5 rounded-lg border border-indigo-200/90 bg-indigo-50/80 p-3 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-950/35 dark:text-indigo-200"
+            role="status"
+            aria-live="polite"
+            data-testid="cold-start-banner"
+          >
+            <CloudCog class="mt-0.5 h-4 w-4 shrink-0 animate-pulse text-indigo-600 dark:text-indigo-400" />
+            <div class="space-y-1 leading-relaxed">
+              <p v-if="backendWaking" class="font-medium">
+                正在唤醒云端演示后端（Render 免费实例休眠唤醒约需 40–90 秒），已等待 {{ wakingElapsedSec }}s，就绪后自动恢复…
+              </p>
+              <p v-if="retryStatusText" class="text-[11px] font-medium text-indigo-700 dark:text-indigo-300" data-testid="retry-status-text">
+                {{ retryStatusText }}
+              </p>
+            </div>
+          </div>
+
+          <button type="submit" class="btn-primary w-full py-2.5" :disabled="isBusy">
+            <Loader2 v-if="isBusy" class="h-4 w-4 animate-spin" />
+            {{ retryStatusText ? '正在等待后端唤醒并重试...' : '登录工作区' }}
           </button>
         </form>
 
@@ -290,9 +498,28 @@ onMounted(() => {
             />
           </div>
 
-          <button type="submit" class="btn-primary w-full py-2.5" :disabled="auth.loading">
-            <Loader2 v-if="auth.loading" class="h-4 w-4 animate-spin" />
-            创建企业工作区并登录
+          <!-- Calm Render Cold-Start Wake-Up Status Banner -->
+          <div
+            v-if="backendWaking || retryStatusText"
+            class="flex items-start gap-2.5 rounded-lg border border-indigo-200/90 bg-indigo-50/80 p-3 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-950/35 dark:text-indigo-200"
+            role="status"
+            aria-live="polite"
+            data-testid="cold-start-banner"
+          >
+            <CloudCog class="mt-0.5 h-4 w-4 shrink-0 animate-pulse text-indigo-600 dark:text-indigo-400" />
+            <div class="space-y-1 leading-relaxed">
+              <p v-if="backendWaking" class="font-medium">
+                正在唤醒云端演示后端（Render 免费实例休眠唤醒约需 40–90 秒），已等待 {{ wakingElapsedSec }}s，就绪后自动恢复…
+              </p>
+              <p v-if="retryStatusText" class="text-[11px] font-medium text-indigo-700 dark:text-indigo-300" data-testid="retry-status-text">
+                {{ retryStatusText }}
+              </p>
+            </div>
+          </div>
+
+          <button type="submit" class="btn-primary w-full py-2.5" :disabled="isBusy">
+            <Loader2 v-if="isBusy" class="h-4 w-4 animate-spin" />
+            {{ retryStatusText ? '正在等待后端唤醒并重试...' : '创建企业工作区并登录' }}
           </button>
         </form>
       </div>
@@ -341,6 +568,15 @@ onMounted(() => {
             </span>
           </button>
         </div>
+      </div>
+
+      <!-- Subtle loading hint while waking up before demo accounts load -->
+      <div
+        v-else-if="backendWaking"
+        class="mt-4 flex items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-200/80 bg-white/60 px-4 py-3 text-xs text-slate-500 dark:border-indigo-500/25 dark:bg-[#11141c]/60 dark:text-slate-400"
+      >
+        <Loader2 class="h-3.5 w-3.5 animate-spin text-indigo-500" />
+        <span>演示工作区账号卡片将在云端后端唤醒后自动显示…</span>
       </div>
     </div>
   </div>
