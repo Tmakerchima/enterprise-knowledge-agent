@@ -40,6 +40,8 @@ class AuthAndTenantIsolationTest {
                 .andExpect(jsonPath("$.vectorStoreMode").value("jdbc"))
                 .andExpect(jsonPath("$.aiProvider").value("local-test"))
                 .andExpect(jsonPath("$.aiConfigured").value(false))
+                .andExpect(jsonPath("$.chatModel").value("local-test-extractive-v1"))
+                .andExpect(jsonPath("$.embeddingProvider").value("local-test"))
                 .andExpect(jsonPath("$.timestamp").isNotEmpty());
     }
 

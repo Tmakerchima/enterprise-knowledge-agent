@@ -97,7 +97,7 @@ class PgVectorStoreUnitTest {
                 .thenReturn(List.of(Map.entry(chunkId, 0.91)));
 
         ChunkLexicalProjection proj = new ChunkLexicalProjection(
-                chunkId, wsId, docId, "[GitLab] Travel Policy", "gitlab-travel.md",
+                chunkId, wsId, "GitLab Inc.", docId, "[GitLab] Travel Policy", "gitlab-travel.md",
                 DocumentAccessLevel.ALL_EMPLOYEES, "TRAVEL", 1, "Expenses", 0, 0,
                 "GitLab reimburses reasonable hotel and meal travel expenses.", 14
         );

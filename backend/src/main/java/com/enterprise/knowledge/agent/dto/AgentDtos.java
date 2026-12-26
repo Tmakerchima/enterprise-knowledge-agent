@@ -56,7 +56,8 @@ public final class AgentDtos {
             RetrievalMode retrievalMode,
             @Min(1) @Max(20)
             Integer topK,
-            String idempotencyKey
+            String idempotencyKey,
+            UUID workspaceId
     ) {}
 
     public record UsageSummaryDto(

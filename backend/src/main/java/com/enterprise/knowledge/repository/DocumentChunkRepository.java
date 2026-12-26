@@ -18,12 +18,13 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
 
     @Query("""
             SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
-                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
                 c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
                 c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
             )
             FROM DocumentChunk c
             JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
             WHERE c.workspaceId = :workspaceId
               AND d.workspaceId = :workspaceId
               AND c.documentId = :documentId
@@ -37,12 +38,13 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
 
     @Query("""
             SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
-                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
                 c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
                 c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
             )
             FROM DocumentChunk c
             JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
             WHERE c.workspaceId = :workspaceId
               AND d.workspaceId = :workspaceId
               AND d.status = 'READY'
@@ -55,12 +57,13 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
 
     @Query("""
             SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
-                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
                 c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
                 c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
             )
             FROM DocumentChunk c
             JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
             WHERE c.workspaceId = :workspaceId
               AND d.workspaceId = :workspaceId
               AND d.status = 'READY'
@@ -75,18 +78,68 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
 
     @Query("""
             SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
-                c.id, c.workspaceId, c.documentId, d.title, d.fileName,
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
                 c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
                 c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
             )
             FROM DocumentChunk c
             JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
+            WHERE d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+            """)
+    List<ChunkLexicalProjection> findAllReadyPermittedChunkProjectionsGlobal(
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
+            WHERE d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+              AND LOWER(c.category) = :categoryLower
+            """)
+    List<ChunkLexicalProjection> findAllReadyPermittedChunkProjectionsGlobalByCategory(
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels,
+            @Param("categoryLower") String categoryLower
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
             WHERE c.workspaceId = :workspaceId
               AND d.workspaceId = :workspaceId
               AND c.id IN :ids
             """)
     List<ChunkLexicalProjection> findChunkProjectionsByIds(
             @Param("workspaceId") UUID workspaceId,
+            @Param("ids") Collection<UUID> ids
+    );
+
+    @Query("""
+            SELECT new com.enterprise.knowledge.repository.projection.ChunkLexicalProjection(
+                c.id, c.workspaceId, w.name, c.documentId, d.title, d.fileName,
+                c.accessLevel, c.category, c.pageNumber, c.sectionTitle,
+                c.paragraphIndex, c.chunkIndex, c.content, c.tokenCount
+            )
+            FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            JOIN Workspace w ON c.workspaceId = w.id
+            WHERE c.id IN :ids
+            """)
+    List<ChunkLexicalProjection> findChunkProjectionsByIdsGlobal(
             @Param("ids") Collection<UUID> ids
     );
 
@@ -114,6 +167,28 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
             """)
     List<DocumentChunk> findReadyPermittedChunksByCategory(
             @Param("workspaceId") UUID workspaceId,
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels,
+            @Param("categoryLower") String categoryLower
+    );
+
+    @Query("""
+            SELECT c FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+            """)
+    List<DocumentChunk> findAllReadyPermittedChunksGlobal(
+            @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels
+    );
+
+    @Query("""
+            SELECT c FROM DocumentChunk c
+            JOIN Document d ON c.documentId = d.id
+            WHERE d.status = 'READY'
+              AND c.accessLevel IN :accessLevels
+              AND LOWER(c.category) = :categoryLower
+            """)
+    List<DocumentChunk> findAllReadyPermittedChunksGlobalByCategory(
             @Param("accessLevels") Collection<DocumentAccessLevel> accessLevels,
             @Param("categoryLower") String categoryLower
     );

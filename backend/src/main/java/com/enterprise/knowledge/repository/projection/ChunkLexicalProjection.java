@@ -11,6 +11,7 @@ import java.util.UUID;
 public record ChunkLexicalProjection(
         UUID id,
         UUID workspaceId,
+        String workspaceName,
         UUID documentId,
         String documentTitle,
         String fileName,

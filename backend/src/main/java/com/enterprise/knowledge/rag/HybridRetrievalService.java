@@ -67,8 +67,10 @@ public class HybridRetrievalService {
 
     @Transactional
     public KnowledgeSearchResponse search(UserPrincipal principal, KnowledgeSearchRequest request) {
-        return retrieve(principal, request.query(), request.mode(), request.topK(), request.category(), request.accessLevel(), null)
-                .searchResponse();
+        return retrieve(
+                principal, request.query(), request.mode(), request.topK(),
+                request.category(), request.accessLevel(), null, request.workspaceId(), true
+        ).searchResponse();
     }
 
     @Transactional
@@ -79,7 +81,7 @@ public class HybridRetrievalService {
                                      String category,
                                      DocumentAccessLevel requestedAccessFilter,
                                      UUID conversationId) {
-        return retrieve(principal, query, requestedMode, requestedTopK, category, requestedAccessFilter, conversationId, true);
+        return retrieve(principal, query, requestedMode, requestedTopK, category, requestedAccessFilter, conversationId, null, true);
     }
 
     @Transactional
@@ -91,12 +93,26 @@ public class HybridRetrievalService {
                                      DocumentAccessLevel requestedAccessFilter,
                                      UUID conversationId,
                                      boolean recordAuditLogs) {
+        return retrieve(principal, query, requestedMode, requestedTopK, category, requestedAccessFilter, conversationId, null, recordAuditLogs);
+    }
+
+    @Transactional
+    public RetrievalOutcome retrieve(UserPrincipal principal,
+                                     String query,
+                                     RetrievalMode requestedMode,
+                                     Integer requestedTopK,
+                                     String category,
+                                     DocumentAccessLevel requestedAccessFilter,
+                                     UUID conversationId,
+                                     UUID requestedWorkspaceId,
+                                     boolean recordAuditLogs) {
         long start = System.currentTimeMillis();
         RetrievalMode mode = requestedMode != null ? requestedMode : RetrievalMode.HYBRID;
         int topK = requestedTopK != null ? Math.max(1, Math.min(20, requestedTopK)) : appProperties.getRag().getDefaultTopK();
         String normalizedCategory = (category == null || category.isBlank()) ? null : category.trim();
 
-        // Mandatory tenant + RBAC pre-filtering!
+        // Mandatory tenant + RBAC pre-filtering! Non-GLOBAL_ADMIN requesting another workspace throws 403 FORBIDDEN.
+        UUID scopeWs = accessControl.resolveTargetWorkspaceScope(principal, requestedWorkspaceId);
         Set<DocumentAccessLevel> allowedAccessLevels = accessControl.resolveAllowedAccessLevels(principal, requestedAccessFilter);
 
         // 1. Vector retrieval (if HYBRID or VECTOR)
@@ -113,7 +129,7 @@ public class HybridRetrievalService {
 
             if (!embResp.embeddings().isEmpty()) {
                 List<VectorStore.ScoredChunk> vectorHits = vectorStore.searchSimilar(
-                        principal.workspaceId(), allowedAccessLevels, normalizedCategory,
+                        scopeWs, allowedAccessLevels, normalizedCategory,
                         embResp.embeddings().get(0), Math.max(topK * 4, 25));
                 for (int i = 0; i < vectorHits.size(); i++) {
                     VectorStore.ScoredChunk hit = vectorHits.get(i);
@@ -127,15 +143,19 @@ public class HybridRetrievalService {
         }
 
         // Load lightweight ChunkLexicalProjection (ZERO embedding_json loaded into heap!).
-        // In pure VECTOR mode with native pgvector, only the top vector hits need lexical coverage evaluation!
         List<ChunkLexicalProjection> permittedChunks;
         if (mode == RetrievalMode.VECTOR && "pgvector".equals(vectorStore.mode())) {
             permittedChunks = vectorHitProjections;
+        } else if (scopeWs == null) {
+            permittedChunks = normalizedCategory == null
+                    ? chunkRepository.findAllReadyPermittedChunkProjectionsGlobal(allowedAccessLevels)
+                    : chunkRepository.findAllReadyPermittedChunkProjectionsGlobalByCategory(
+                            allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
         } else {
             permittedChunks = normalizedCategory == null
-                    ? chunkRepository.findReadyPermittedChunkProjections(principal.workspaceId(), allowedAccessLevels)
+                    ? chunkRepository.findReadyPermittedChunkProjections(scopeWs, allowedAccessLevels)
                     : chunkRepository.findReadyPermittedChunkProjectionsByCategory(
-                            principal.workspaceId(), allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
+                            scopeWs, allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
         }
 
         if (permittedChunks.isEmpty()) {
@@ -147,7 +167,7 @@ public class HybridRetrievalService {
             return new RetrievalOutcome(emptyResp, List.of(), false, 0.0, 0.0);
         }
 
-        // 2. Keyword BM25 retrieval (always computed on lightweight projections for coverage calibration & KEYWORD/HYBRID scoring)
+        // 2. Keyword BM25 retrieval on lightweight projections
         Map<UUID, LexicalResult> lexicalMap = lexicalScorer.scoreAll(query, permittedChunks);
         Map<UUID, Integer> keywordRankByChunk = new HashMap<>();
         if (mode == RetrievalMode.HYBRID || mode == RetrievalMode.KEYWORD) {
@@ -192,7 +212,7 @@ public class HybridRetrievalService {
                     chunk, vScore, kScore, round4(rrf), lex.termCoverage(), lex.matchedDistinctTerms(), initialFinal));
         }
 
-        // 4. Reranking (in HYBRID mode, use pluggable Reranker; in VECTOR/KEYWORD preserve pure mode order)
+        // 4. Reranking
         List<RankedCandidate> ranked;
         if (mode == RetrievalMode.HYBRID) {
             ranked = reranker.rerank(query, candidates);
@@ -206,25 +226,25 @@ public class HybridRetrievalService {
                     .toList();
         }
 
-        // Keep topK positive-scoring hits
         List<RankedCandidate> topHits = ranked.stream()
                 .filter(c -> c.finalScore() > 0.01)
                 .limit(topK)
                 .toList();
 
-        // Build DTOs directly from ChunkLexicalProjection (zero N+1 / extra document lookup round-trips!)
         List<RetrievedChunkDto> resultDtos = new ArrayList<>(topHits.size());
         List<CitationDto> citations = new ArrayList<>(topHits.size());
         int citeIdx = 1;
         for (RankedCandidate hit : topHits) {
             ChunkLexicalProjection chunk = hit.chunk();
-            if (!chunk.workspaceId().equals(principal.workspaceId()) || !principal.canAccess(chunk.accessLevel())) {
+            if ((scopeWs != null && !chunk.workspaceId().equals(scopeWs)) || !principal.canAccess(chunk.accessLevel())) {
                 continue;
             }
             String snippet = buildSnippet(chunk.content(), 260);
             resultDtos.add(new RetrievedChunkDto(
                     chunk.id(),
                     chunk.documentId(),
+                    chunk.workspaceId(),
+                    chunk.workspaceName(),
                     chunk.documentTitle(),
                     chunk.fileName(),
                     chunk.accessLevel(),
@@ -244,6 +264,8 @@ public class HybridRetrievalService {
                     citeIdx++,
                     chunk.id(),
                     chunk.documentId(),
+                    chunk.workspaceId(),
+                    chunk.workspaceName(),
                     chunk.documentTitle(),
                     chunk.fileName(),
                     chunk.pageNumber(),
@@ -259,7 +281,6 @@ public class HybridRetrievalService {
         int maxMatched = topHits.stream().limit(3).mapToInt(RankedCandidate::matchedTerms).max().orElse(0);
         List<String> distinctiveTerms = lexicalScorer.extractDistinctiveTerms(query);
 
-        // Groundedness confidence gate (prevents hallucinations on unanswerable or RBAC-excluded queries!)
         double minConfidence = appProperties.getRag().getMinConfidenceScore();
         boolean grounded = evaluateGroundedness(topHits, topScore, maxCoverage, maxMatched, distinctiveTerms.size(), minConfidence);
 

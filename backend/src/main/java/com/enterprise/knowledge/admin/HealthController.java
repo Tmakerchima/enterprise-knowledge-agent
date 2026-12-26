@@ -40,6 +40,8 @@ public class HealthController {
                 vectorStore.mode(),
                 aiModelClient.providerName(),
                 aiModelClient.isConfigured(),
+                aiModelClient.chatModelName(),
+                aiModelClient.embeddingProviderName(),
                 Instant.now()
         ));
     }

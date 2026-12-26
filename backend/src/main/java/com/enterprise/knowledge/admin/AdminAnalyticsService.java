@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 @Service
 public class AdminAnalyticsService {
 
+    private final WorkspaceRepository workspaceRepository;
     private final DocumentRepository documentRepository;
     private final DocumentChunkRepository chunkRepository;
     private final UserRepository userRepository;
@@ -29,7 +30,8 @@ public class AdminAnalyticsService {
     private final ApiUsageLogRepository usageLogRepository;
     private final AccessControlService accessControl;
 
-    public AdminAnalyticsService(DocumentRepository documentRepository,
+    public AdminAnalyticsService(WorkspaceRepository workspaceRepository,
+                                 DocumentRepository documentRepository,
                                  DocumentChunkRepository chunkRepository,
                                  UserRepository userRepository,
                                  ConversationRepository conversationRepository,
@@ -37,6 +39,7 @@ public class AdminAnalyticsService {
                                  ApprovalRequestRepository approvalRequestRepository,
                                  ApiUsageLogRepository usageLogRepository,
                                  AccessControlService accessControl) {
+        this.workspaceRepository = workspaceRepository;
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;
         this.userRepository = userRepository;
@@ -49,6 +52,29 @@ public class AdminAnalyticsService {
 
     @Transactional(readOnly = true)
     public AdminOverviewResponse getOverview(UserPrincipal principal) {
+        if (principal.isGlobalAdmin()) {
+            long totalDocs = documentRepository.count();
+            long readyDocs = documentRepository.countByStatus(DocumentStatus.READY);
+            long failedDocs = documentRepository.countByStatus(DocumentStatus.FAILED);
+            long processingDocs = Math.max(0L, totalDocs - readyDocs - failedDocs);
+            long totalChunks = chunkRepository.count();
+            long totalUsers = userRepository.count();
+            long totalConversations = conversationRepository.count();
+            long totalQueries = retrievalLogRepository.count();
+            long pendingApprovals = approvalRequestRepository.countByStatus(ApprovalStatus.PENDING);
+            double avgLatency = Math.round(retrievalLogRepository.averageLatencyGlobal() * 10.0) / 10.0;
+            long totalTokens = usageLogRepository.sumTotalTokensGlobal();
+            BigDecimal totalCost = usageLogRepository.sumEstimatedCostGlobal();
+            long workspaceCount = workspaceRepository.count();
+
+            return new AdminOverviewResponse(
+                    totalDocs, readyDocs, processingDocs, failedDocs, totalChunks,
+                    totalUsers, totalConversations, totalQueries, pendingApprovals,
+                    avgLatency, totalTokens, totalCost != null ? totalCost : BigDecimal.ZERO,
+                    workspaceCount, true
+            );
+        }
+
         UUID wsId = principal.workspaceId();
         long totalDocs = documentRepository.countByWorkspaceId(wsId);
         long readyDocs = documentRepository.countByWorkspaceIdAndStatus(wsId, DocumentStatus.READY);
@@ -66,19 +92,28 @@ public class AdminAnalyticsService {
         return new AdminOverviewResponse(
                 totalDocs, readyDocs, processingDocs, failedDocs, totalChunks,
                 totalUsers, totalConversations, totalQueries, pendingApprovals,
-                avgLatency, totalTokens, totalCost != null ? totalCost : BigDecimal.ZERO
+                avgLatency, totalTokens, totalCost != null ? totalCost : BigDecimal.ZERO,
+                1L, false
         );
     }
 
     @Transactional(readOnly = true)
     public List<RetrievalLogDto> getRetrievalLogs(UserPrincipal principal, int limit) {
         int safeLimit = Math.max(1, Math.min(100, limit));
-        List<RetrievalLog> logs = principal.isAdmin()
-                ? retrievalLogRepository.findByWorkspaceIdOrderByCreatedAtDesc(principal.workspaceId(), PageRequest.of(0, safeLimit))
-                : retrievalLogRepository.findByWorkspaceIdAndUserIdOrderByCreatedAtDesc(principal.workspaceId(), principal.userId(), PageRequest.of(0, safeLimit));
+        List<RetrievalLog> logs;
+        Map<UUID, String> emailById;
 
-        Map<UUID, String> emailById = userRepository.findByWorkspaceIdOrderByCreatedAtAsc(principal.workspaceId())
-                .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        if (principal.isGlobalAdmin()) {
+            logs = retrievalLogRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, safeLimit));
+            emailById = userRepository.findAllByOrderByCreatedAtAsc()
+                    .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        } else {
+            logs = principal.isAdmin()
+                    ? retrievalLogRepository.findByWorkspaceIdOrderByCreatedAtDesc(principal.workspaceId(), PageRequest.of(0, safeLimit))
+                    : retrievalLogRepository.findByWorkspaceIdAndUserIdOrderByCreatedAtDesc(principal.workspaceId(), principal.userId(), PageRequest.of(0, safeLimit));
+            emailById = userRepository.findByWorkspaceIdOrderByCreatedAtAsc(principal.workspaceId())
+                    .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        }
 
         return logs.stream()
                 .map(r -> new RetrievalLogDto(
@@ -93,15 +128,29 @@ public class AdminAnalyticsService {
     @Transactional(readOnly = true)
     public AdminUsageResponse getUsage(UserPrincipal principal, int limit) {
         accessControl.requireAdmin(principal);
-        UUID wsId = principal.workspaceId();
         int safeLimit = Math.max(1, Math.min(100, limit));
 
-        long promptTokens = usageLogRepository.sumPromptTokensByWorkspaceId(wsId);
-        long completionTokens = usageLogRepository.sumCompletionTokensByWorkspaceId(wsId);
-        long totalTokens = usageLogRepository.sumTotalTokensByWorkspaceId(wsId);
-        BigDecimal totalCost = usageLogRepository.sumEstimatedCostByWorkspaceId(wsId);
+        long promptTokens;
+        long completionTokens;
+        long totalTokens;
+        BigDecimal totalCost;
+        List<ApiUsageLog> recent;
 
-        List<ApiUsageLog> recent = usageLogRepository.findByWorkspaceIdOrderByCreatedAtDesc(wsId, PageRequest.of(0, safeLimit));
+        if (principal.isGlobalAdmin()) {
+            promptTokens = usageLogRepository.sumPromptTokensGlobal();
+            completionTokens = usageLogRepository.sumCompletionTokensGlobal();
+            totalTokens = usageLogRepository.sumTotalTokensGlobal();
+            totalCost = usageLogRepository.sumEstimatedCostGlobal();
+            recent = usageLogRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, safeLimit));
+        } else {
+            UUID wsId = principal.workspaceId();
+            promptTokens = usageLogRepository.sumPromptTokensByWorkspaceId(wsId);
+            completionTokens = usageLogRepository.sumCompletionTokensByWorkspaceId(wsId);
+            totalTokens = usageLogRepository.sumTotalTokensByWorkspaceId(wsId);
+            totalCost = usageLogRepository.sumEstimatedCostByWorkspaceId(wsId);
+            recent = usageLogRepository.findByWorkspaceIdOrderByCreatedAtDesc(wsId, PageRequest.of(0, safeLimit));
+        }
+
         Map<String, List<ApiUsageLog>> grouped = recent.stream().collect(Collectors.groupingBy(ApiUsageLog::getOperation));
         List<UsageByOperationDto> byOp = grouped.entrySet().stream()
                 .map(e -> {

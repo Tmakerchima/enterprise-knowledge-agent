@@ -71,7 +71,8 @@ public class RagSearchTool implements AgentTool {
         String category = (String) arguments.get("category");
 
         RetrievalOutcome outcome = retrievalService.retrieve(
-                context.principal(), query, mode, topK, category, null, context.conversationId());
+                context.principal(), query, mode, topK, category, null, context.conversationId(),
+                context.targetWorkspaceId(), true);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("grounded", outcome.grounded());

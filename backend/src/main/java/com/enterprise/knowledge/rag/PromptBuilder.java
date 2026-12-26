@@ -16,7 +16,7 @@ public class PromptBuilder {
             2. 在陈述每一项关键政策、数字或规范时，必须使用对应的引用编号，如 [1]、[2]。
             3. 如果参考片段为空、与问题无关、或不足以确认答案，你必须明确回复：“根据现有企业知识库资料，无法确认该问题”，不得编造任何答案。
             4. 严禁泄露或推测用户无权访问的受限文档内容。
-            5. 回答应结构清晰、准确简洁，必要时使用 Markdown 列表或表格。
+            5. 请始终使用与用户提问相同的语言作答（例如：当用户用中文提问时，即使参考片段来自 GitLab、Google、Apple、Netflix、Basecamp 等企业的英文官方原文，也请准确翻译并提炼为流畅、专业、结构清晰的中文回答，保留必要英文专有名词，善用 Markdown 列表或表格）。
             """;
 
     public List<AiMessage> buildGroundedMessages(String userQuery,

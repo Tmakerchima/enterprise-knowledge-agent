@@ -157,6 +157,7 @@ public class AppProperties {
 
     public static class Ai {
         private String provider = "openai";
+        private String embeddingProvider = "auto";
         private String baseUrl = "https://api.openai.com/v1";
         private String apiKey = "";
         private String chatModel = "gpt-4o-mini";
@@ -174,6 +175,14 @@ public class AppProperties {
 
         public void setProvider(String provider) {
             this.provider = provider;
+        }
+
+        public String getEmbeddingProvider() {
+            return embeddingProvider;
+        }
+
+        public void setEmbeddingProvider(String embeddingProvider) {
+            this.embeddingProvider = embeddingProvider;
         }
 
         public String getBaseUrl() {
@@ -339,12 +348,30 @@ public class AppProperties {
         private boolean seedEnabled = false;
         private String docsDir = "../demo-docs";
         private String workspaceName = "星辰智联科技有限公司 (Demo Workspace)";
+        private String globalAdminEmail = "global-admin@knowledge.demo";
+        private String globalAdminPassword = "";
         private String adminEmail = "admin@starlink-demo.local";
         private String adminPassword = "";
         private String financeEmail = "finance@starlink-demo.local";
         private String financePassword = "";
         private String memberEmail = "member@starlink-demo.local";
         private String memberPassword = "";
+
+        public String getGlobalAdminEmail() {
+            return globalAdminEmail;
+        }
+
+        public void setGlobalAdminEmail(String globalAdminEmail) {
+            this.globalAdminEmail = globalAdminEmail;
+        }
+
+        public String getGlobalAdminPassword() {
+            return globalAdminPassword;
+        }
+
+        public void setGlobalAdminPassword(String globalAdminPassword) {
+            this.globalAdminPassword = globalAdminPassword;
+        }
 
         public boolean isSeedEnabled() {
             return seedEnabled;

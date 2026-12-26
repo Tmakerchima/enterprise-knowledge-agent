@@ -6,12 +6,14 @@ import com.enterprise.knowledge.document.dto.DocumentDtos.*;
 import com.enterprise.knowledge.document.parser.DocumentParserRouter;
 import com.enterprise.knowledge.domain.entity.Document;
 import com.enterprise.knowledge.domain.entity.User;
+import com.enterprise.knowledge.domain.entity.Workspace;
 import com.enterprise.knowledge.domain.enums.DocumentAccessLevel;
 import com.enterprise.knowledge.domain.enums.DocumentStatus;
 import com.enterprise.knowledge.rag.VectorStore;
 import com.enterprise.knowledge.repository.DocumentChunkRepository;
 import com.enterprise.knowledge.repository.DocumentRepository;
 import com.enterprise.knowledge.repository.UserRepository;
+import com.enterprise.knowledge.repository.WorkspaceRepository;
 import com.enterprise.knowledge.security.AccessControlService;
 import com.enterprise.knowledge.security.UserPrincipal;
 import org.springframework.data.domain.PageRequest;
@@ -31,6 +33,7 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentChunkRepository chunkRepository;
     private final UserRepository userRepository;
+    private final WorkspaceRepository workspaceRepository;
     private final DocumentStorageService storageService;
     private final DocumentParserRouter parserRouter;
     private final DocumentIngestionService ingestionService;
@@ -40,6 +43,7 @@ public class DocumentService {
     public DocumentService(DocumentRepository documentRepository,
                            DocumentChunkRepository chunkRepository,
                            UserRepository userRepository,
+                           WorkspaceRepository workspaceRepository,
                            DocumentStorageService storageService,
                            DocumentParserRouter parserRouter,
                            DocumentIngestionService ingestionService,
@@ -48,6 +52,7 @@ public class DocumentService {
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;
         this.userRepository = userRepository;
+        this.workspaceRepository = workspaceRepository;
         this.storageService = storageService;
         this.parserRouter = parserRouter;
         this.ingestionService = ingestionService;
@@ -61,6 +66,7 @@ public class DocumentService {
                                    String title,
                                    DocumentAccessLevel accessLevel,
                                    String category,
+                                   UUID targetWorkspaceId,
                                    boolean synchronous) {
         if (file == null || file.isEmpty()) {
             throw DomainExceptions.badRequest("VALIDATION_ERROR", "Uploaded file must not be empty");
@@ -71,6 +77,10 @@ public class DocumentService {
             throw DomainExceptions.badRequest("UNSUPPORTED_FILE_TYPE",
                     "Unsupported file type '." + ext + "'. Supported formats: .pdf, .docx, .txt, .md");
         }
+
+        UUID targetWsId = accessControl.resolveWriteWorkspaceId(principal, targetWorkspaceId);
+        Workspace targetWs = workspaceRepository.findById(targetWsId)
+                .orElseThrow(() -> DomainExceptions.notFound("Target workspace not found"));
 
         DocumentAccessLevel resolvedAccess = accessLevel != null ? accessLevel : DocumentAccessLevel.ALL_EMPLOYEES;
         if (!principal.canAccess(resolvedAccess)) {
@@ -85,19 +95,19 @@ public class DocumentService {
         }
 
         String contentHash = HashUtils.sha256Hex(bytes);
-        Optional<Document> existing = documentRepository.findByWorkspaceIdAndContentHash(principal.workspaceId(), contentHash);
+        Optional<Document> existing = documentRepository.findByWorkspaceIdAndContentHash(targetWsId, contentHash);
         if (existing.isPresent()) {
             Document dup = existing.get();
             if (!principal.canAccess(dup.getAccessLevel())) {
                 throw DomainExceptions.conflict("DUPLICATE_RESOURCE", "Identical document content already exists in workspace");
             }
-            return DocumentResponse.from(dup, resolveUserName(dup.getUploadedBy(), principal.workspaceId()), true);
+            return DocumentResponse.from(dup, targetWs.getName(), resolveUserName(dup.getUploadedBy()), true);
         }
 
         UUID docId = UUID.randomUUID();
         String storagePath;
         try {
-            storagePath = storageService.save(principal.workspaceId(), docId, ext, bytes);
+            storagePath = storageService.save(targetWsId, docId, ext, bytes);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to persist uploaded file", e);
         }
@@ -107,7 +117,7 @@ public class DocumentService {
 
         Document doc = new Document();
         doc.setId(docId);
-        doc.setWorkspaceId(principal.workspaceId());
+        doc.setWorkspaceId(targetWsId);
         doc.setUploadedBy(principal.userId());
         doc.setTitle(resolvedTitle);
         doc.setFileName(originalName);
@@ -124,11 +134,10 @@ public class DocumentService {
         doc = documentRepository.save(doc);
 
         final UUID savedDocId = doc.getId();
-        final UUID wsId = principal.workspaceId();
+        final UUID wsId = targetWsId;
         final UUID userId = principal.userId();
 
         if (synchronous) {
-            // Trigger after commit or immediately if outside active tx
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
@@ -152,7 +161,7 @@ public class DocumentService {
             }
         }
 
-        return DocumentResponse.from(doc, principal.fullName(), false);
+        return DocumentResponse.from(doc, targetWs.getName(), principal.fullName(), false);
     }
 
     @Transactional
@@ -199,14 +208,23 @@ public class DocumentService {
                                                 DocumentStatus statusFilter,
                                                 String categoryFilter,
                                                 DocumentAccessLevel accessFilter,
-                                                String queryFilter) {
+                                                String queryFilter,
+                                                UUID requestedWorkspaceId) {
+        UUID scopeWs = accessControl.resolveTargetWorkspaceScope(principal, requestedWorkspaceId);
         Set<DocumentAccessLevel> allowedLevels = accessControl.resolveAllowedAccessLevels(principal, accessFilter);
-        List<Document> docs = documentRepository.findByWorkspaceIdAndAccessLevelInOrderByCreatedAtDesc(
-                principal.workspaceId(), allowedLevels);
 
-        Map<UUID, String> userNames = userRepository.findByWorkspaceIdOrderByCreatedAtAsc(principal.workspaceId())
+        List<Document> docs = (scopeWs == null)
+                ? documentRepository.findByAccessLevelInOrderByCreatedAtDesc(allowedLevels)
+                : documentRepository.findByWorkspaceIdAndAccessLevelInOrderByCreatedAtDesc(scopeWs, allowedLevels);
+
+        Map<UUID, String> userNames = (scopeWs == null
+                ? userRepository.findAllByOrderByCreatedAtAsc()
+                : userRepository.findByWorkspaceIdOrderByCreatedAtAsc(scopeWs))
                 .stream()
                 .collect(Collectors.toMap(User::getId, User::getFullName, (a, b) -> a));
+
+        Map<UUID, String> workspaceNames = workspaceRepository.findAll().stream()
+                .collect(Collectors.toMap(Workspace::getId, Workspace::getName, (a, b) -> a));
 
         String q = queryFilter == null ? null : queryFilter.trim().toLowerCase(Locale.ROOT);
         String cat = categoryFilter == null ? null : categoryFilter.trim().toLowerCase(Locale.ROOT);
@@ -217,31 +235,37 @@ public class DocumentService {
                 .filter(d -> q == null || q.isEmpty()
                         || d.getTitle().toLowerCase(Locale.ROOT).contains(q)
                         || d.getFileName().toLowerCase(Locale.ROOT).contains(q))
-                .map(d -> DocumentResponse.from(d, userNames.getOrDefault(d.getUploadedBy(), "Workspace User"), false))
+                .map(d -> DocumentResponse.from(
+                        d,
+                        workspaceNames.getOrDefault(d.getWorkspaceId(), ""),
+                        userNames.getOrDefault(d.getUploadedBy(), "Workspace User"),
+                        false))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public DocumentResponse getDocument(UserPrincipal principal, UUID documentId) {
-        Document doc = documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+        Document doc = findAccessibleDocument(principal, documentId);
         accessControl.requireDocumentAccess(principal, doc.getAccessLevel());
-        return DocumentResponse.from(doc, resolveUserName(doc.getUploadedBy(), principal.workspaceId()), false);
+        return DocumentResponse.from(
+                doc,
+                resolveWorkspaceName(doc.getWorkspaceId()),
+                resolveUserName(doc.getUploadedBy()),
+                false
+        );
     }
 
     @Transactional(readOnly = true)
     public List<DocumentChunkResponse> getDocumentChunks(UserPrincipal principal, UUID documentId, Integer limit, Integer offset) {
-        Document doc = documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+        Document doc = findAccessibleDocument(principal, documentId);
         accessControl.requireDocumentAccess(principal, doc.getAccessLevel());
 
         int safeOffset = offset == null ? 0 : Math.max(0, offset);
         int safeLimit = limit == null ? 500 : Math.max(1, Math.min(2000, limit));
 
-        // Fetch lightweight ChunkLexicalProjection (excludes embedding_json!) with safe pagination
         int fetchSize = Math.min(2000, safeOffset + safeLimit);
         var projections = chunkRepository.findDocumentChunkProjections(
-                principal.workspaceId(), documentId, PageRequest.of(0, fetchSize));
+                doc.getWorkspaceId(), documentId, PageRequest.of(0, fetchSize));
 
         if (safeOffset >= projections.size()) {
             return List.of();
@@ -255,14 +279,13 @@ public class DocumentService {
 
     @Transactional
     public DocumentResponse retryIngestion(UserPrincipal principal, UUID documentId) {
-        Document doc = documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+        Document doc = findAccessibleDocument(principal, documentId);
         accessControl.requireDocumentAccess(principal, doc.getAccessLevel());
         doc.setStatus(DocumentStatus.PENDING);
         doc.setErrorMessage(null);
         doc = documentRepository.save(doc);
 
-        final UUID wsId = principal.workspaceId();
+        final UUID wsId = doc.getWorkspaceId();
         final UUID userId = principal.userId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -270,25 +293,44 @@ public class DocumentService {
                 ingestionService.ingestAsync(documentId, wsId, userId);
             }
         });
-        return DocumentResponse.from(doc, resolveUserName(doc.getUploadedBy(), principal.workspaceId()), false);
+        return DocumentResponse.from(
+                doc,
+                resolveWorkspaceName(doc.getWorkspaceId()),
+                resolveUserName(doc.getUploadedBy()),
+                false
+        );
     }
 
     @Transactional
     public void deleteDocument(UserPrincipal principal, UUID documentId) {
-        Document doc = documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+        Document doc = findAccessibleDocument(principal, documentId);
         if (!principal.isAdmin() && !doc.getUploadedBy().equals(principal.userId())) {
             throw DomainExceptions.forbidden("Only administrators or the uploader can delete this document");
         }
-        vectorStore.deleteByDocument(principal.workspaceId(), documentId);
-        chunkRepository.deleteByWorkspaceIdAndDocumentId(principal.workspaceId(), documentId);
+        vectorStore.deleteByDocument(doc.getWorkspaceId(), documentId);
+        chunkRepository.deleteByWorkspaceIdAndDocumentId(doc.getWorkspaceId(), documentId);
         String storagePath = doc.getStoragePath();
         documentRepository.delete(doc);
         storageService.deleteQuietly(storagePath);
     }
 
-    private String resolveUserName(UUID userId, UUID workspaceId) {
-        return userRepository.findByIdAndWorkspaceId(userId, workspaceId)
+    private Document findAccessibleDocument(UserPrincipal principal, UUID documentId) {
+        if (principal.isGlobalAdmin()) {
+            return documentRepository.findById(documentId)
+                    .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+        }
+        return documentRepository.findByIdAndWorkspaceId(documentId, principal.workspaceId())
+                .orElseThrow(() -> DomainExceptions.notFound("Document not found"));
+    }
+
+    private String resolveWorkspaceName(UUID workspaceId) {
+        return workspaceRepository.findById(workspaceId)
+                .map(Workspace::getName)
+                .orElse("");
+    }
+
+    private String resolveUserName(UUID userId) {
+        return userRepository.findById(userId)
                 .map(User::getFullName)
                 .orElse("Workspace User");
     }

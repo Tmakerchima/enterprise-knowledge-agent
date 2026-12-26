@@ -58,14 +58,18 @@ public class DocumentCatalogTool implements AgentTool {
     public ToolExecutionResult execute(ToolContext context, Map<String, Object> arguments) {
         String category = (String) arguments.get("category");
         String query = (String) arguments.get("query");
-        List<DocumentResponse> docs = documentService.listDocuments(context.principal(), null, category, null, query);
+        List<DocumentResponse> docs = documentService.listDocuments(
+                context.principal(), null, category, null, query, context.targetWorkspaceId());
 
         StringBuilder sb = new StringBuilder();
         sb.append("当前您有权访问的企业知识库文档共有 **").append(docs.size()).append(" 份**：\n\n");
         for (int i = 0; i < docs.size(); i++) {
             DocumentResponse d = docs.get(i);
-            sb.append(i + 1).append(". **").append(d.title()).append("** (`").append(d.fileName()).append("`) — 权限：`")
-                    .append(d.accessLevel()).append("`，分类：`").append(d.category())
+            sb.append(i + 1).append(". **").append(d.title()).append("** (`").append(d.fileName()).append("`)");
+            if (d.workspaceName() != null && !d.workspaceName().isBlank()) {
+                sb.append(" — 租户：`").append(d.workspaceName()).append("`");
+            }
+            sb.append(" — 权限：`").append(d.accessLevel()).append("`，分类：`").append(d.category())
                     .append("`，状态：`").append(d.status()).append("`，分块数：").append(d.chunkCount()).append("\n");
         }
 

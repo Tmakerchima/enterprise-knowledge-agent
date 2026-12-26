@@ -15,6 +15,7 @@ import com.enterprise.knowledge.rag.HybridRetrievalService;
 import com.enterprise.knowledge.rag.HybridRetrievalService.RetrievalOutcome;
 import com.enterprise.knowledge.rag.PromptBuilder;
 import com.enterprise.knowledge.rag.dto.RagDtos.RetrievedChunkDto;
+import com.enterprise.knowledge.repository.WorkspaceRepository;
 import com.enterprise.knowledge.security.AccessControlService;
 import com.enterprise.knowledge.security.UserPrincipal;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,17 +45,20 @@ public class RagEvaluationService {
     private final AiModelClient aiModelClient;
     private final ObjectMapper objectMapper;
     private final AccessControlService accessControl;
+    private final WorkspaceRepository workspaceRepository;
 
     public RagEvaluationService(HybridRetrievalService retrievalService,
                                 PromptBuilder promptBuilder,
                                 AiModelClient aiModelClient,
                                 ObjectMapper objectMapper,
-                                AccessControlService accessControl) {
+                                AccessControlService accessControl,
+                                WorkspaceRepository workspaceRepository) {
         this.retrievalService = retrievalService;
         this.promptBuilder = promptBuilder;
         this.aiModelClient = aiModelClient;
         this.objectMapper = objectMapper;
         this.accessControl = accessControl;
+        this.workspaceRepository = workspaceRepository;
     }
 
     public EvaluationReportResponse runEvaluationForAdmin(UserPrincipal adminPrincipal) {
@@ -63,7 +67,12 @@ public class RagEvaluationService {
         if (datasetPath == null) {
             throw DomainExceptions.notFound("Evaluation dataset file eval/eval-dataset.json not found");
         }
-        return runEvaluation(adminPrincipal.workspaceId(), adminPrincipal.userId(), UUID.randomUUID(), datasetPath);
+        UUID targetWorkspaceId = adminPrincipal.isGlobalAdmin()
+                ? workspaceRepository.findBySlug(DemoWorkspaceSeeder.DEMO_WORKSPACE_SLUG)
+                        .map(com.enterprise.knowledge.domain.entity.Workspace::getId)
+                        .orElse(adminPrincipal.workspaceId())
+                : adminPrincipal.workspaceId();
+        return runEvaluation(targetWorkspaceId, adminPrincipal.userId(), UUID.randomUUID(), datasetPath);
     }
 
     public EvaluationReportResponse runEvaluation(UUID tenantAWorkspaceId,

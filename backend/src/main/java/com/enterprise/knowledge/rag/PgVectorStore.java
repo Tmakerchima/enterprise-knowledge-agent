@@ -14,7 +14,8 @@ import java.util.stream.Collectors;
 
 /**
  * Native PostgreSQL pgvector implementation using cosine distance (<=>) operator
- * with strict workspace_id + RBAC access_level SQL filtering, batched vector updates,
+ * with strict workspace_id + RBAC access_level SQL filtering (or global cross-tenant
+ * mode when workspaceId == null for GLOBAL_ADMIN), batched vector updates,
  * and zero embedding_json heap loading during search.
  */
 public class PgVectorStore implements VectorStore {
@@ -52,7 +53,6 @@ public class PgVectorStore implements VectorStore {
 
     @Override
     public void indexChunks(List<DocumentChunk> chunks, List<double[]> embeddings) {
-        // Persist and FLUSH chunk INSERTs in batches before running native pgvector JDBC batchUpdates!
         fallbackStore.indexChunks(chunks, embeddings);
 
         int total = Math.min(chunks.size(), embeddings.size());
@@ -96,19 +96,21 @@ public class PgVectorStore implements VectorStore {
                     SELECT c.id::text AS id, (1.0 - (c.embedding_vector <=> CAST(? AS vector))) AS similarity
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
-                    WHERE c.workspace_id = ?
-                      AND d.workspace_id = ?
-                      AND d.status = 'READY'
+                    WHERE d.status = 'READY'
                       AND c.embedding_vector IS NOT NULL
                       AND c.embedding_dimensions = ?
                       AND c.access_level IN (""").append(placeholders).append(")");
 
             List<Object> params = new ArrayList<>();
             params.add(vecLiteral);
-            params.add(workspaceId);
-            params.add(workspaceId);
             params.add(queryVector.length);
             params.addAll(levels);
+
+            if (workspaceId != null) {
+                sql.append(" AND c.workspace_id = ? AND d.workspace_id = ?");
+                params.add(workspaceId);
+                params.add(workspaceId);
+            }
 
             if (hasCategory) {
                 sql.append(" AND LOWER(c.category) = ?");
@@ -125,9 +127,11 @@ public class PgVectorStore implements VectorStore {
                 return List.of();
             }
 
-            // Hydrate ONLY top-K lightweight projections (NEVER loading embedding_json!)
             List<UUID> ids = ranked.stream().map(Map.Entry::getKey).toList();
-            Map<UUID, ChunkLexicalProjection> byId = chunkRepository.findChunkProjectionsByIds(workspaceId, ids).stream()
+            List<ChunkLexicalProjection> hydrated = (workspaceId == null)
+                    ? chunkRepository.findChunkProjectionsByIdsGlobal(ids)
+                    : chunkRepository.findChunkProjectionsByIds(workspaceId, ids);
+            Map<UUID, ChunkLexicalProjection> byId = hydrated.stream()
                     .collect(Collectors.toMap(ChunkLexicalProjection::id, p -> p, (a, b) -> a));
 
             List<ScoredChunk> results = new ArrayList<>(ranked.size());

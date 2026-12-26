@@ -16,12 +16,16 @@ public record UserPrincipal(
         UserRole role,
         Department department
 ) {
+    public boolean isGlobalAdmin() {
+        return role == UserRole.GLOBAL_ADMIN;
+    }
+
     public boolean isAdmin() {
-        return role == UserRole.ADMIN;
+        return role == UserRole.ADMIN || role == UserRole.GLOBAL_ADMIN;
     }
 
     public Set<DocumentAccessLevel> allowedAccessLevels() {
-        if (role == UserRole.ADMIN) {
+        if (isAdmin()) {
             return EnumSet.allOf(DocumentAccessLevel.class);
         }
         if (department == Department.FINANCE) {

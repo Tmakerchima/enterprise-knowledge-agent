@@ -54,6 +54,7 @@ app:
     dimensions: ${AI_EMBEDDING_DIMENSIONS:1536}
   ai:
     provider: ${AI_PROVIDER:openai}
+    embedding-provider: ${AI_EMBEDDING_PROVIDER:auto}
     base-url: ${AI_BASE_URL:https://api.openai.com/v1}
     api-key: ${AI_API_KEY:}
     chat-model: ${AI_CHAT_MODEL:gpt-4o-mini}
@@ -78,6 +79,8 @@ app:
     seed-enabled: ${APP_DEMO_SEED_ENABLED:false}
     docs-dir: ${APP_DEMO_DOCS_DIR:../demo-docs}
     workspace-name: ${DEMO_WORKSPACE_NAME:星辰智联科技有限公司（演示空间）}
+    global-admin-email: ${DEMO_GLOBAL_ADMIN_EMAIL:global-admin@knowledge.demo}
+    global-admin-password: ${DEMO_GLOBAL_ADMIN_PASSWORD:}
     admin-email: ${DEMO_ADMIN_EMAIL:admin@starlinktech.demo}
     admin-password: ${DEMO_ADMIN_PASSWORD:}
     finance-email: ${DEMO_FINANCE_EMAIL:finance@starlinktech.demo}

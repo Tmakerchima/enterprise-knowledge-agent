@@ -136,10 +136,12 @@ public class AgentExecutionService {
                                       String userMessage,
                                       RetrievalMode requestedMode,
                                       Integer requestedTopK,
+                                      UUID requestedWorkspaceId,
                                       String idempotencyKey,
                                       boolean streaming,
                                       AgentEventListener listener) {
         AgentEventListener cb = listener != null ? listener : AgentEventListener.NO_OP;
+        accessControl.resolveTargetWorkspaceScope(principal, requestedWorkspaceId);
         long runStart = System.currentTimeMillis();
         RetrievalMode mode = requestedMode != null ? requestedMode : RetrievalMode.HYBRID;
         int topK = requestedTopK != null ? Math.max(1, Math.min(20, requestedTopK)) : appProperties.getRag().getDefaultTopK();
@@ -215,7 +217,7 @@ public class AgentExecutionService {
                 return enterApprovalGate(principal, conversation, run, primaryTool, plan, stepCounter, runStart, cb);
             }
 
-            ToolContext toolContext = new ToolContext(principal, conversation.getId(), run.getId(), mode, topK);
+            ToolContext toolContext = new ToolContext(principal, conversation.getId(), run.getId(), mode, topK, requestedWorkspaceId);
 
             // 4. RETRIEVING or TOOL_EXECUTING
             if ("rag_search".equals(primaryTool.name())) {
@@ -275,8 +277,7 @@ public class AgentExecutionService {
      * Cooperative interruption: flags an active or pausable run for interruption and persists checkpoint state.
      */
     public AgentRunDetail interruptRun(UserPrincipal principal, UUID runId) {
-        AgentRun run = agentRunRepository.findByIdAndWorkspaceId(runId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Agent run not found"));
+        AgentRun run = findAccessibleRun(principal, runId);
         if (!principal.isAdmin() && !run.getUserId().equals(principal.userId())) {
             throw DomainExceptions.forbidden("You can only interrupt your own agent runs");
         }
@@ -291,14 +292,12 @@ public class AgentExecutionService {
             flag.set(true);
         }
 
-        // If the run is not already INTERRUPTED and not currently mid-step (or is parked in CREATED/PLANNING/AWAITING_APPROVAL/etc.),
-        // transition immediately to INTERRUPTED with a valid checkpoint.
         if (run.getState() != AgentRunState.INTERRUPTED && stateMachine.isTransitionAllowed(run.getState(), AgentRunState.INTERRUPTED)) {
             AgentRunState resumeTarget = resolveResumeTarget(run.getState());
             AgentPlan existingPlan = run.getPlanJson() != null
                     ? jsonUtils.fromJson(run.getPlanJson(), AgentPlan.class)
                     : planner.plan(run.getQueryText(), RetrievalMode.HYBRID, appProperties.getRag().getDefaultTopK());
-            int currentSteps = stepTraceRepository.countByWorkspaceIdAndAgentRunId(principal.workspaceId(), runId);
+            int currentSteps = stepTraceRepository.countByWorkspaceIdAndAgentRunId(run.getWorkspaceId(), runId);
             if (run.getCheckpointJson() == null || run.getCheckpointJson().isBlank()) {
                 AgentCheckpoint cp = new AgentCheckpoint(
                         resumeTarget, existingPlan, RetrievalMode.HYBRID, appProperties.getRag().getDefaultTopK(),
@@ -322,8 +321,7 @@ public class AgentExecutionService {
      * without repeating already completed steps.
      */
     public ChatAskResponse resumeRun(UserPrincipal principal, UUID runId) {
-        AgentRun run = agentRunRepository.findByIdAndWorkspaceId(runId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Agent run not found"));
+        AgentRun run = findAccessibleRun(principal, runId);
         if (!principal.isAdmin() && !run.getUserId().equals(principal.userId())) {
             throw DomainExceptions.forbidden("You can only resume your own agent runs");
         }
@@ -332,7 +330,7 @@ public class AgentExecutionService {
                     "Only INTERRUPTED runs can be resumed; current state is " + run.getState());
         }
 
-        Conversation conversation = conversationRepository.findByIdAndWorkspaceId(run.getConversationId(), principal.workspaceId())
+        Conversation conversation = conversationRepository.findByIdAndWorkspaceId(run.getConversationId(), run.getWorkspaceId())
                 .orElseThrow(() -> DomainExceptions.notFound("Conversation not found"));
 
         long start = System.currentTimeMillis();
@@ -342,11 +340,11 @@ public class AgentExecutionService {
                         planner.plan(run.getQueryText(), RetrievalMode.HYBRID, appProperties.getRag().getDefaultTopK()),
                         RetrievalMode.HYBRID, appProperties.getRag().getDefaultTopK(),
                         false, List.of(), List.of(), null,
-                        stepTraceRepository.countByWorkspaceIdAndAgentRunId(principal.workspaceId(), runId));
+                        stepTraceRepository.countByWorkspaceIdAndAgentRunId(run.getWorkspaceId(), runId));
 
         run.setInterruptRequested(false);
         AtomicInteger stepCounter = new AtomicInteger(
-                stepTraceRepository.countByWorkspaceIdAndAgentRunId(principal.workspaceId(), runId));
+                stepTraceRepository.countByWorkspaceIdAndAgentRunId(run.getWorkspaceId(), runId));
 
         AgentPlan plan = checkpoint.plan() != null
                 ? checkpoint.plan()
@@ -465,9 +463,12 @@ public class AgentExecutionService {
      */
     public ApprovalDecisionResponse decideApproval(UserPrincipal principal, UUID approvalId, ApprovalDecisionRequest req) {
         accessControl.requireAdmin(principal);
-        ApprovalRequest approval = approvalRequestRepository.findByIdAndWorkspaceId(approvalId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Approval request not found"));
-        AgentRun run = agentRunRepository.findByIdAndWorkspaceId(approval.getAgentRunId(), principal.workspaceId())
+        ApprovalRequest approval = principal.isGlobalAdmin()
+                ? approvalRequestRepository.findById(approvalId)
+                        .orElseThrow(() -> DomainExceptions.notFound("Approval request not found"))
+                : approvalRequestRepository.findByIdAndWorkspaceId(approvalId, principal.workspaceId())
+                        .orElseThrow(() -> DomainExceptions.notFound("Approval request not found"));
+        AgentRun run = agentRunRepository.findByIdAndWorkspaceId(approval.getAgentRunId(), approval.getWorkspaceId())
                 .orElseThrow(() -> DomainExceptions.notFound("Associated agent run not found"));
 
         // Idempotent: if already decided, return existing decision without re-executing side effects!
@@ -482,13 +483,13 @@ public class AgentExecutionService {
 
         long start = System.currentTimeMillis();
         AtomicInteger stepCounter = new AtomicInteger(
-                stepTraceRepository.countByWorkspaceIdAndAgentRunId(principal.workspaceId(), run.getId()));
+                stepTraceRepository.countByWorkspaceIdAndAgentRunId(approval.getWorkspaceId(), run.getId()));
 
         approval.setDecidedBy(principal.userId());
         approval.setDecisionComment(req.comment());
         approval.setDecidedAt(Instant.now());
 
-        Conversation conversation = conversationRepository.findByIdAndWorkspaceId(run.getConversationId(), principal.workspaceId())
+        Conversation conversation = conversationRepository.findByIdAndWorkspaceId(run.getConversationId(), approval.getWorkspaceId())
                 .orElse(null);
 
         if (Boolean.TRUE.equals(req.approved())) {
@@ -499,7 +500,7 @@ public class AgentExecutionService {
             Map<String, Object> args = jsonUtils.fromJson(approval.getToolArgumentsJson(), new TypeReference<>() {});
             argumentValidator.validate(tool, args);
 
-            ToolContext toolContext = new ToolContext(principal, run.getConversationId(), run.getId(), RetrievalMode.HYBRID, 5);
+            ToolContext toolContext = new ToolContext(principal, run.getConversationId(), run.getId(), RetrievalMode.HYBRID, 5, approval.getWorkspaceId());
             ToolExecOutcome execOutcome = executeToolWithTimeoutAndRetry(
                     run, tool, toolContext, args, AgentRunState.TOOL_EXECUTING, stepCounter, AgentEventListener.NO_OP);
 
@@ -521,7 +522,7 @@ public class AgentExecutionService {
             recordTrace(run, stepCounter.incrementAndGet(), fromSynth, AgentRunState.COMPLETED,
                     "complete_run", null, null, Map.of("state", "COMPLETED"), "SUCCEEDED", 0, 1L, null);
 
-            persistAssistantMessage(principal.workspaceId(), conversation, run.getId(), answer, true, List.of());
+            persistAssistantMessage(approval.getWorkspaceId(), conversation, run.getId(), answer, true, List.of());
             return new ApprovalDecisionResponse(toApprovalDto(approval), toRunDetail(run), answer);
         } else {
             approval.setStatus(ApprovalStatus.REJECTED);
@@ -543,18 +544,26 @@ public class AgentExecutionService {
             recordTrace(run, stepCounter.incrementAndGet(), fromSynth, AgentRunState.COMPLETED,
                     "complete_run", null, null, Map.of("state", "COMPLETED", "approved", false), "SUCCEEDED", 0, 1L, null);
 
-            persistAssistantMessage(principal.workspaceId(), conversation, run.getId(), answer, true, List.of());
+            persistAssistantMessage(approval.getWorkspaceId(), conversation, run.getId(), answer, true, List.of());
             return new ApprovalDecisionResponse(toApprovalDto(approval), toRunDetail(run), answer);
         }
     }
 
     public List<AgentRunSummary> listRuns(UserPrincipal principal, int limit) {
         int safeLimit = Math.max(1, Math.min(100, limit));
-        List<AgentRun> runs = principal.isAdmin()
-                ? agentRunRepository.findByWorkspaceIdOrderByCreatedAtDesc(principal.workspaceId(), PageRequest.of(0, safeLimit))
-                : agentRunRepository.findByWorkspaceIdAndUserIdOrderByCreatedAtDesc(principal.workspaceId(), principal.userId(), PageRequest.of(0, safeLimit));
-        Map<UUID, String> emailById = userRepository.findByWorkspaceIdOrderByCreatedAtAsc(principal.workspaceId())
-                .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        List<AgentRun> runs;
+        Map<UUID, String> emailById;
+        if (principal.isGlobalAdmin()) {
+            runs = agentRunRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, safeLimit));
+            emailById = userRepository.findAllByOrderByCreatedAtAsc()
+                    .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        } else {
+            runs = principal.isAdmin()
+                    ? agentRunRepository.findByWorkspaceIdOrderByCreatedAtDesc(principal.workspaceId(), PageRequest.of(0, safeLimit))
+                    : agentRunRepository.findByWorkspaceIdAndUserIdOrderByCreatedAtDesc(principal.workspaceId(), principal.userId(), PageRequest.of(0, safeLimit));
+            emailById = userRepository.findByWorkspaceIdOrderByCreatedAtAsc(principal.workspaceId())
+                    .stream().collect(Collectors.toMap(User::getId, User::getEmail, (a, b) -> a));
+        }
 
         return runs.stream()
                 .map(r -> new AgentRunSummary(
@@ -567,8 +576,7 @@ public class AgentExecutionService {
     }
 
     public AgentRunDetail getRunDetail(UserPrincipal principal, UUID runId) {
-        AgentRun run = agentRunRepository.findByIdAndWorkspaceId(runId, principal.workspaceId())
-                .orElseThrow(() -> DomainExceptions.notFound("Agent run not found"));
+        AgentRun run = findAccessibleRun(principal, runId);
         if (!principal.isAdmin() && !run.getUserId().equals(principal.userId())) {
             throw DomainExceptions.forbidden("Access denied to another user's agent run");
         }
@@ -577,7 +585,11 @@ public class AgentExecutionService {
 
     public List<ApprovalRequestDto> listApprovals(UserPrincipal principal, ApprovalStatus status) {
         List<ApprovalRequest> list;
-        if (principal.isAdmin()) {
+        if (principal.isGlobalAdmin()) {
+            list = status != null
+                    ? approvalRequestRepository.findByStatusOrderByCreatedAtDesc(status)
+                    : approvalRequestRepository.findAllByOrderByCreatedAtDesc();
+        } else if (principal.isAdmin()) {
             list = status != null
                     ? approvalRequestRepository.findByWorkspaceIdAndStatusOrderByCreatedAtDesc(principal.workspaceId(), status)
                     : approvalRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(principal.workspaceId());
@@ -589,6 +601,15 @@ public class AgentExecutionService {
                             principal.workspaceId(), principal.userId());
         }
         return list.stream().map(this::toApprovalDto).toList();
+    }
+
+    private AgentRun findAccessibleRun(UserPrincipal principal, UUID runId) {
+        if (principal.isGlobalAdmin()) {
+            return agentRunRepository.findById(runId)
+                    .orElseThrow(() -> DomainExceptions.notFound("Agent run not found"));
+        }
+        return agentRunRepository.findByIdAndWorkspaceId(runId, principal.workspaceId())
+                .orElseThrow(() -> DomainExceptions.notFound("Agent run not found"));
     }
 
     public ToolExecutionResult executeToolWithTimeoutAndRetryDirect(AgentTool tool,

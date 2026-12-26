@@ -13,8 +13,13 @@ public interface AgentTool {
             UUID conversationId,
             UUID runId,
             RetrievalMode retrievalMode,
-            int topK
-    ) {}
+            int topK,
+            UUID targetWorkspaceId
+    ) {
+        public ToolContext(UserPrincipal principal, UUID conversationId, UUID runId, RetrievalMode retrievalMode, int topK) {
+            this(principal, conversationId, runId, retrievalMode, topK, null);
+        }
+    }
 
     record ToolExecutionResult(
             boolean success,

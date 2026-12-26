@@ -49,10 +49,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             dbUser.getRole(),
                             dbUser.getDepartment()
                     );
-                    var authorities = List.of(
-                            new SimpleGrantedAuthority("ROLE_" + dbUser.getRole().name()),
-                            new SimpleGrantedAuthority("DEPT_" + dbUser.getDepartment().name())
-                    );
+                    List<SimpleGrantedAuthority> authorities = dbUser.getRole() == com.enterprise.knowledge.domain.enums.UserRole.GLOBAL_ADMIN
+                            ? List.of(
+                                    new SimpleGrantedAuthority("ROLE_GLOBAL_ADMIN"),
+                                    new SimpleGrantedAuthority("ROLE_ADMIN"),
+                                    new SimpleGrantedAuthority("DEPT_" + dbUser.getDepartment().name())
+                            )
+                            : List.of(
+                                    new SimpleGrantedAuthority("ROLE_" + dbUser.getRole().name()),
+                                    new SimpleGrantedAuthority("DEPT_" + dbUser.getDepartment().name())
+                            );
                     var authentication = new UsernamePasswordAuthenticationToken(livePrincipal, null, authorities);
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                 }

@@ -37,11 +37,14 @@ public class DocumentController {
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "accessLevel", required = false, defaultValue = "ALL_EMPLOYEES") DocumentAccessLevel accessLevel,
             @RequestParam(value = "category", required = false, defaultValue = "GENERAL") String category,
+            @RequestParam(value = "targetWorkspaceId", required = false) UUID targetWorkspaceId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
         UserPrincipal principal = accessControl.requireCurrentUser();
         String fingerprint = (file.getOriginalFilename() == null ? "" : file.getOriginalFilename())
-                + "|" + file.getSize() + "|" + (title == null ? "" : title) + "|" + accessLevel + "|" + category;
+                + "|" + file.getSize() + "|" + (title == null ? "" : title)
+                + "|" + accessLevel + "|" + category
+                + "|" + (targetWorkspaceId == null ? "" : targetWorkspaceId);
 
         var replay = idempotencyService.findReplay(
                 principal.workspaceId(), principal.userId(), idempotencyKey,
@@ -50,7 +53,7 @@ public class DocumentController {
             return ResponseEntity.status(replay.get().statusCode()).body(replay.get().body());
         }
 
-        DocumentResponse response = documentService.upload(principal, file, title, accessLevel, category, false);
+        DocumentResponse response = documentService.upload(principal, file, title, accessLevel, category, targetWorkspaceId, false);
         int statusCode = response.deduplicated() ? HttpStatus.OK.value() : HttpStatus.ACCEPTED.value();
         idempotencyService.saveRecord(
                 principal.workspaceId(), principal.userId(), idempotencyKey,
@@ -63,10 +66,11 @@ public class DocumentController {
             @RequestParam(value = "status", required = false) DocumentStatus status,
             @RequestParam(value = "category", required = false) String category,
             @RequestParam(value = "accessLevel", required = false) DocumentAccessLevel accessLevel,
-            @RequestParam(value = "q", required = false) String q
+            @RequestParam(value = "q", required = false) String q,
+            @RequestParam(value = "workspaceId", required = false) UUID workspaceId
     ) {
         UserPrincipal principal = accessControl.requireCurrentUser();
-        return ResponseEntity.ok(documentService.listDocuments(principal, status, category, accessLevel, q));
+        return ResponseEntity.ok(documentService.listDocuments(principal, status, category, accessLevel, q, workspaceId));
     }
 
     @GetMapping("/{id}")

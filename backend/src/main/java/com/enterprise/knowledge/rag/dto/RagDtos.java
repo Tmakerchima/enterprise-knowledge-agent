@@ -20,12 +20,15 @@ public final class RagDtos {
             @Max(value = 20, message = "topK must be at most 20")
             Integer topK,
             String category,
-            DocumentAccessLevel accessLevel
+            DocumentAccessLevel accessLevel,
+            UUID workspaceId
     ) {}
 
     public record RetrievedChunkDto(
             UUID chunkId,
             UUID documentId,
+            UUID workspaceId,
+            String workspaceName,
             String documentTitle,
             String fileName,
             DocumentAccessLevel accessLevel,
@@ -54,6 +57,8 @@ public final class RagDtos {
             int index,
             UUID chunkId,
             UUID documentId,
+            UUID workspaceId,
+            String workspaceName,
             String documentTitle,
             String fileName,
             int pageNumber,

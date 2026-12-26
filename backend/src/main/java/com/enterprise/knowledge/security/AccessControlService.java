@@ -7,6 +7,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.util.Set;
+import java.util.UUID;
 
 @Component
 public class AccessControlService {
@@ -23,6 +24,42 @@ public class AccessControlService {
         if (!principal.isAdmin()) {
             throw DomainExceptions.forbidden("Administrator privileges are required for this action");
         }
+    }
+
+    public void requireGlobalAdmin(UserPrincipal principal) {
+        if (!principal.isGlobalAdmin()) {
+            throw DomainExceptions.forbidden("Global administrator privileges are required for this action");
+        }
+    }
+
+    /**
+     * Resolves the effective workspace scope for read/search operations.
+     * - GLOBAL_ADMIN: returns requestedWorkspaceId (or null to query across ALL workspaces).
+     * - Tenant ADMIN / MEMBER: throws 403 FORBIDDEN if requestedWorkspaceId belongs to another tenant;
+     *   otherwise strictly returns principal.workspaceId().
+     */
+    public UUID resolveTargetWorkspaceScope(UserPrincipal principal, UUID requestedWorkspaceId) {
+        if (principal.isGlobalAdmin()) {
+            return requestedWorkspaceId;
+        }
+        if (requestedWorkspaceId != null && !requestedWorkspaceId.equals(principal.workspaceId())) {
+            throw DomainExceptions.forbidden("Cross-tenant workspace access requires GLOBAL_ADMIN privileges");
+        }
+        return principal.workspaceId();
+    }
+
+    /**
+     * Resolves the concrete target workspace for write operations (e.g., document upload).
+     * Non-GLOBAL_ADMIN users cannot target any workspace other than their own.
+     */
+    public UUID resolveWriteWorkspaceId(UserPrincipal principal, UUID targetWorkspaceId) {
+        if (targetWorkspaceId == null || targetWorkspaceId.equals(principal.workspaceId())) {
+            return principal.workspaceId();
+        }
+        if (!principal.isGlobalAdmin()) {
+            throw DomainExceptions.forbidden("Uploading or writing to another tenant workspace requires GLOBAL_ADMIN privileges");
+        }
+        return targetWorkspaceId;
     }
 
     public Set<DocumentAccessLevel> resolveAllowedAccessLevels(UserPrincipal principal, DocumentAccessLevel requestedFilter) {

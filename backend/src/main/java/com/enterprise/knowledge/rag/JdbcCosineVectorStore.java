@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 /**
  * Exact cosine similarity VectorStore backed by relational document_chunks.embedding_json.
  * Works identically on standard PostgreSQL (without pgvector extension) and H2.
+ * Supports null workspaceId ONLY when invoked for GLOBAL_ADMIN cross-tenant queries.
  */
 public class JdbcCosineVectorStore implements VectorStore {
 
@@ -55,10 +56,18 @@ public class JdbcCosineVectorStore implements VectorStore {
             return List.of();
         }
         String normalizedCategory = normalizeCategory(category);
-        List<DocumentChunk> candidates = normalizedCategory == null
-                ? chunkRepository.findReadyPermittedChunks(workspaceId, allowedAccessLevels)
-                : chunkRepository.findReadyPermittedChunksByCategory(
-                        workspaceId, allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
+        List<DocumentChunk> candidates;
+        if (workspaceId == null) {
+            candidates = normalizedCategory == null
+                    ? chunkRepository.findAllReadyPermittedChunksGlobal(allowedAccessLevels)
+                    : chunkRepository.findAllReadyPermittedChunksGlobalByCategory(
+                            allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
+        } else {
+            candidates = normalizedCategory == null
+                    ? chunkRepository.findReadyPermittedChunks(workspaceId, allowedAccessLevels)
+                    : chunkRepository.findReadyPermittedChunksByCategory(
+                            workspaceId, allowedAccessLevels, normalizedCategory.toLowerCase(Locale.ROOT));
+        }
 
         List<Map.Entry<UUID, Double>> scored = new ArrayList<>(candidates.size());
         for (DocumentChunk chunk : candidates) {
@@ -77,7 +86,10 @@ public class JdbcCosineVectorStore implements VectorStore {
         }
 
         List<UUID> ids = top.stream().map(Map.Entry::getKey).toList();
-        Map<UUID, ChunkLexicalProjection> byId = chunkRepository.findChunkProjectionsByIds(workspaceId, ids).stream()
+        List<ChunkLexicalProjection> hydrated = (workspaceId == null)
+                ? chunkRepository.findChunkProjectionsByIdsGlobal(ids)
+                : chunkRepository.findChunkProjectionsByIds(workspaceId, ids);
+        Map<UUID, ChunkLexicalProjection> byId = hydrated.stream()
                 .collect(Collectors.toMap(ChunkLexicalProjection::id, p -> p, (a, b) -> a));
 
         List<ScoredChunk> results = new ArrayList<>(top.size());

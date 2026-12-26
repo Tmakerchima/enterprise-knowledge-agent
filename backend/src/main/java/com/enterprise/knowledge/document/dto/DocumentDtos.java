@@ -15,6 +15,7 @@ public final class DocumentDtos {
     public record DocumentResponse(
             UUID id,
             UUID workspaceId,
+            String workspaceName,
             String title,
             String fileName,
             String fileType,
@@ -32,9 +33,14 @@ public final class DocumentDtos {
             Instant updatedAt
     ) {
         public static DocumentResponse from(Document doc, String uploadedByName, boolean deduplicated) {
+            return from(doc, null, uploadedByName, deduplicated);
+        }
+
+        public static DocumentResponse from(Document doc, String workspaceName, String uploadedByName, boolean deduplicated) {
             return new DocumentResponse(
                     doc.getId(),
                     doc.getWorkspaceId(),
+                    workspaceName,
                     doc.getTitle(),
                     doc.getFileName(),
                     doc.getFileExtension().toUpperCase(),

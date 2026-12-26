@@ -309,6 +309,9 @@ public class OpenAiCompatibleAiClient implements AiModelClient {
         payload.put("temperature", request.temperature());
         payload.put("max_tokens", request.maxTokens());
         payload.put("stream", stream);
+        if (stream) {
+            payload.put("stream_options", Map.of("include_usage", true));
+        }
         List<Map<String, String>> messages = request.messages().stream()
                 .map(m -> Map.of("role", m.role(), "content", m.content()))
                 .toList();

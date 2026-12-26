@@ -13,6 +13,10 @@ public interface AiModelClient {
 
     String chatModelName();
 
+    default String embeddingProviderName() {
+        return providerName();
+    }
+
     String embeddingModelName();
 
     AiEmbeddingResponse embed(List<String> texts);

@@ -92,7 +92,7 @@ public class AuthService {
                 .orElseThrow(() -> DomainExceptions.notFound("User not found"));
         Workspace workspace = workspaceRepository.findById(principal.workspaceId())
                 .orElseThrow(() -> DomainExceptions.notFound("Workspace not found"));
-        return new MeResponse(UserProfile.from(user), WorkspaceSummary.from(workspace));
+        return new MeResponse(UserProfile.from(user, workspace.getName()), WorkspaceSummary.from(workspace));
     }
 
     public DemoStatusResponse demoStatus() {
@@ -103,9 +103,10 @@ public class AuthService {
             return new DemoStatusResponse(false, null, List.of());
         }
         List<DemoAccountHint> accounts = List.of(
-                new DemoAccountHint(demo.getAdminEmail(), "演示管理员（全权限）", UserRole.ADMIN, Department.GENERAL),
-                new DemoAccountHint(demo.getFinanceEmail(), "演示财务专员（财务+全员）", UserRole.MEMBER, Department.FINANCE),
-                new DemoAccountHint(demo.getMemberEmail(), "演示普通员工（仅全员）", UserRole.MEMBER, Department.ENGINEERING)
+                new DemoAccountHint(demo.getGlobalAdminEmail(), "全球管理员（全平台 12 家企业 · 全部文档）", UserRole.GLOBAL_ADMIN, Department.GENERAL),
+                new DemoAccountHint(demo.getAdminEmail(), "星辰智联管理员（仅本公司 5 份文档）", UserRole.ADMIN, Department.GENERAL),
+                new DemoAccountHint(demo.getFinanceEmail(), "星辰智联财务专员（本公司全员+财务）", UserRole.MEMBER, Department.FINANCE),
+                new DemoAccountHint(demo.getMemberEmail(), "星辰智联普通员工（仅本公司全员）", UserRole.MEMBER, Department.ENGINEERING)
         );
         return new DemoStatusResponse(true, demo.getWorkspaceName(), accounts);
     }
@@ -116,7 +117,7 @@ public class AuthService {
                 token,
                 "Bearer",
                 jwtService.getExpirationSeconds(),
-                UserProfile.from(user),
+                UserProfile.from(user, workspace.getName()),
                 WorkspaceSummary.from(workspace)
         );
     }

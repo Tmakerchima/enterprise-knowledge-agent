@@ -45,6 +45,7 @@ public final class AuthDtos {
     public record UserProfile(
             UUID id,
             UUID workspaceId,
+            String workspaceName,
             String email,
             String fullName,
             UserRole role,
@@ -53,12 +54,27 @@ public final class AuthDtos {
             Instant createdAt
     ) {
         public static UserProfile from(User u) {
+            return from(u, null);
+        }
+
+        public static UserProfile from(User u, String workspaceName) {
             return new UserProfile(
-                    u.getId(), u.getWorkspaceId(), u.getEmail(), u.getFullName(),
+                    u.getId(), u.getWorkspaceId(), workspaceName, u.getEmail(), u.getFullName(),
                     u.getRole(), u.getDepartment(), u.isActive(), u.getCreatedAt()
             );
         }
     }
+
+    public record WorkspaceTenantSummary(
+            UUID id,
+            String name,
+            String slug,
+            String plan,
+            long documentCount,
+            long chunkCount,
+            long userCount,
+            Instant createdAt
+    ) {}
 
     public record WorkspaceSummary(
             UUID id,

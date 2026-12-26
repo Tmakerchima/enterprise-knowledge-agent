@@ -16,6 +16,7 @@ app:
   demo:
     seed-enabled: ${APP_DEMO_SEED_ENABLED:true}
     docs-dir: ${APP_DEMO_DOCS_DIR:../demo-docs}
+    global-admin-password: ${DEMO_GLOBAL_ADMIN_PASSWORD:DemoAdmin2026!}
     admin-password: ${DEMO_ADMIN_PASSWORD:DemoAdmin2026!}
     finance-password: ${DEMO_FINANCE_PASSWORD:DemoFinance2026!}
     member-password: ${DEMO_MEMBER_PASSWORD:DemoMember2026!}

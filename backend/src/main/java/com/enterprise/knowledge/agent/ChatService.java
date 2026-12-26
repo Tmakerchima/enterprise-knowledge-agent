@@ -13,6 +13,7 @@ import com.enterprise.knowledge.domain.enums.MessageRole;
 import com.enterprise.knowledge.rag.dto.RagDtos.CitationDto;
 import com.enterprise.knowledge.repository.ConversationRepository;
 import com.enterprise.knowledge.repository.MessageRepository;
+import com.enterprise.knowledge.security.AccessControlService;
 import com.enterprise.knowledge.security.UserPrincipal;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
@@ -39,6 +40,7 @@ public class ChatService {
     private final IdempotencyService idempotencyService;
     private final AiUsageService aiUsageService;
     private final JsonUtils jsonUtils;
+    private final AccessControlService accessControl;
     private final Executor streamExecutor;
 
     public ChatService(ConversationRepository conversationRepository,
@@ -47,6 +49,7 @@ public class ChatService {
                        IdempotencyService idempotencyService,
                        AiUsageService aiUsageService,
                        JsonUtils jsonUtils,
+                       AccessControlService accessControl,
                        @Qualifier("streamTaskExecutor") Executor streamExecutor) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -54,6 +57,7 @@ public class ChatService {
         this.idempotencyService = idempotencyService;
         this.aiUsageService = aiUsageService;
         this.jsonUtils = jsonUtils;
+        this.accessControl = accessControl;
         this.streamExecutor = streamExecutor;
     }
 
@@ -112,6 +116,9 @@ public class ChatService {
     }
 
     public ChatAskResponse ask(UserPrincipal principal, ChatAskRequest request, String headerIdempotencyKey) {
+        // Validate workspace scope up-front so non-GLOBAL_ADMIN requesting another tenant gets immediate 403
+        accessControl.resolveTargetWorkspaceScope(principal, request.workspaceId());
+
         String effectiveKey = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
                 ? headerIdempotencyKey.trim()
                 : (request.idempotencyKey() != null && !request.idempotencyKey().isBlank() ? request.idempotencyKey().trim() : null);
@@ -119,7 +126,8 @@ public class ChatService {
         String fingerprint = (request.conversationId() == null ? "" : request.conversationId().toString())
                 + "|" + request.message().trim()
                 + "|" + (request.retrievalMode() == null ? "HYBRID" : request.retrievalMode().name())
-                + "|" + (request.topK() == null ? 5 : request.topK());
+                + "|" + (request.topK() == null ? 5 : request.topK())
+                + "|" + (request.workspaceId() == null ? "" : request.workspaceId().toString());
 
         var replay = idempotencyService.findReplay(
                 principal.workspaceId(), principal.userId(), effectiveKey,
@@ -133,7 +141,7 @@ public class ChatService {
 
         ChatAskResponse response = agentExecutionService.executeRun(
                 principal, conversation, request.message().trim(),
-                request.retrievalMode(), request.topK(), effectiveKey,
+                request.retrievalMode(), request.topK(), request.workspaceId(), effectiveKey,
                 false, AgentEventListener.NO_OP
         );
 
@@ -145,6 +153,9 @@ public class ChatService {
     }
 
     public SseEmitter stream(UserPrincipal principal, ChatAskRequest request, String headerIdempotencyKey) {
+        // Validate workspace scope up-front before opening SSE stream
+        accessControl.resolveTargetWorkspaceScope(principal, request.workspaceId());
+
         SseEmitter emitter = new SseEmitter(180_000L);
         String effectiveKey = (headerIdempotencyKey != null && !headerIdempotencyKey.isBlank())
                 ? headerIdempotencyKey.trim()
@@ -195,7 +206,7 @@ public class ChatService {
 
                 ChatAskResponse response = agentExecutionService.executeRun(
                         principal, conversation, request.message().trim(),
-                        request.retrievalMode(), request.topK(), effectiveKey,
+                        request.retrievalMode(), request.topK(), request.workspaceId(), effectiveKey,
                         true, listener
                 );
                 sendEvent(emitter, "done", response);

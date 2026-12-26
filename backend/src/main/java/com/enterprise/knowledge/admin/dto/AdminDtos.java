@@ -16,6 +16,8 @@ public final class AdminDtos {
             String vectorStoreMode,
             String aiProvider,
             boolean aiConfigured,
+            String chatModel,
+            String embeddingProvider,
             Instant timestamp
     ) {}
 
@@ -31,7 +33,9 @@ public final class AdminDtos {
             long pendingApprovals,
             double avgRetrievalLatencyMs,
             long totalTokens,
-            BigDecimal estimatedCostUsd
+            BigDecimal estimatedCostUsd,
+            long workspaceCount,
+            boolean globalScope
     ) {}
 
     public record RetrievalLogDto(
