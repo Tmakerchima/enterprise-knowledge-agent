@@ -21,6 +21,11 @@ import type {
   SearchResponse
 } from '@/types/api'
 import { formatLatency, formatScore } from '@/utils/format'
+import {
+  categoryLabel,
+  extractCompanyName,
+  summarizeCorpusProvenance
+} from '@/utils/corpusMeta'
 
 const toast = useToastStore()
 
@@ -40,18 +45,39 @@ const expandedChunks = ref<Record<string, boolean>>({})
 
 const sampleQueries = [
   '一线城市出差酒店住宿报销标准是多少？',
-  '产品售后保修期和SLA响应时间是多少？',
-  '财务报销审批金额阈值与结算日期',
-  '合同违约金与法务审核金额门槛'
+  'GitLab 官方手册远程办公与差旅报销规范',
+  'Google 商业行为准则与利益冲突规定',
+  'Basecamp 员工手册休假与福利政策',
+  'Netflix 企业文化核心原则与 Keeper Test'
 ]
 
 // Chunk explorer state
 const docs = ref<DocumentItem[]>([])
 const docsLoading = ref(false)
+const docSearchFilter = ref('')
+const docCompanyFilter = ref('')
 const selectedDocId = ref<string | null>(null)
 const docChunks = ref<DocumentChunk[]>([])
 const chunksLoading = ref(false)
 const chunkFilter = ref('')
+
+const provenance = computed(() => summarizeCorpusProvenance(docs.value))
+
+const filteredExplorerDocs = computed(() => {
+  const q = docSearchFilter.value.trim().toLowerCase()
+  return docs.value.filter((doc) => {
+    const company = extractCompanyName(doc)
+    if (docCompanyFilter.value && company !== docCompanyFilter.value) return false
+    if (!q) return true
+    return (
+      (doc.title || '').toLowerCase().includes(q) ||
+      doc.fileName.toLowerCase().includes(q) ||
+      company.toLowerCase().includes(q) ||
+      (doc.category || '').toLowerCase().includes(q) ||
+      categoryLabel(doc.category).toLowerCase().includes(q)
+    )
+  })
+})
 
 const filteredChunks = computed(() => {
   const q = chunkFilter.value.trim().toLowerCase()
@@ -158,6 +184,15 @@ onMounted(() => {
           文档切片浏览器 (Chunk Explorer)
         </button>
       </div>
+
+      <p
+        v-if="provenance.totalDocuments > 0"
+        class="font-mono text-xs text-slate-500 dark:text-slate-400"
+      >
+        {{ provenance.uniqueCompanies }} 家企业 · {{ provenance.totalDocuments }} 份文档 ·
+        <strong class="text-indigo-600 dark:text-indigo-400">{{ provenance.totalChunks.toLocaleString() }}</strong>
+        条切片可检索
+      </p>
     </div>
 
     <!-- TAB 1: Hybrid Retrieval Tester -->
@@ -207,12 +242,16 @@ onMounted(() => {
 
             <div>
               <label class="mb-1 block text-[11px] font-medium text-slate-500">分类过滤 (Category)</label>
-              <input
-                v-model="form.category"
-                type="text"
-                class="input-field !py-1.5 text-xs"
-                placeholder="全部（如 TRAVEL / FINANCE / HR）"
-              />
+              <select v-model="form.category" class="input-field !py-1.5 text-xs">
+                <option value="">全部分类</option>
+                <option
+                  v-for="cat in provenance.byCategory"
+                  :key="cat.category"
+                  :value="cat.category"
+                >
+                  {{ cat.label }} ({{ cat.category }})
+                </option>
+              </select>
             </div>
 
             <div>
@@ -298,15 +337,20 @@ onMounted(() => {
                 >
                   #{{ idx + 1 }}
                 </span>
+                <span
+                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                >
+                  {{ extractCompanyName({ title: item.documentTitle, fileName: item.fileName }) }}
+                </span>
                 <p class="text-sm font-semibold text-slate-900 dark:text-white">
                   {{ item.documentTitle || item.fileName }}
                 </p>
                 <StatusBadge kind="access" :value="item.accessLevel" />
                 <span
                   v-if="item.category"
-                  class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                 >
-                  {{ item.category }}
+                  {{ categoryLabel(item.category) }}
                 </span>
               </div>
 
@@ -370,20 +414,44 @@ onMounted(() => {
     <!-- TAB 2: Document Chunk Explorer -->
     <template v-else>
       <div class="grid gap-5 lg:grid-cols-12">
-        <!-- Document selector list -->
+        <!-- Document selector list with search & company filter -->
         <div class="card flex flex-col lg:col-span-4">
-          <div class="border-b border-slate-200/80 px-4 py-3 dark:border-slate-800/80">
-            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              可访问文档 ({{ docs.length }})
-            </h3>
+          <div class="space-y-2 border-b border-slate-200/80 p-3.5 dark:border-slate-800/80">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                可访问文档 ({{ filteredExplorerDocs.length }} / {{ docs.length }})
+              </h3>
+            </div>
+            <div class="relative">
+              <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                v-model="docSearchFilter"
+                type="text"
+                class="input-field !py-1.5 pl-8 text-xs"
+                placeholder="筛选企业名称、文档标题或分类..."
+              />
+            </div>
+            <select v-model="docCompanyFilter" class="input-field !py-1.5 text-xs">
+              <option value="">全部企业来源 ({{ provenance.uniqueCompanies }})</option>
+              <option v-for="c in provenance.byCompany" :key="c.company" :value="c.company">
+                {{ c.company }} · {{ c.documentCount }}篇 ({{ c.chunkCount.toLocaleString() }}条)
+              </option>
+            </select>
           </div>
-          <div class="max-h-[600px] divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800/80">
+
+          <div class="max-h-[560px] divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800/80">
             <div v-if="docsLoading" class="flex items-center justify-center py-10 text-xs text-slate-400">
               <Loader2 class="mr-1.5 h-4 w-4 animate-spin" />
               加载文档中...
             </div>
+            <div
+              v-else-if="filteredExplorerDocs.length === 0"
+              class="px-4 py-10 text-center text-xs text-slate-400"
+            >
+              没有匹配的文档
+            </div>
             <button
-              v-for="doc in docs"
+              v-for="doc in filteredExplorerDocs"
               :key="doc.id"
               type="button"
               class="flex w-full items-start gap-2.5 px-4 py-3 text-left transition-colors"
@@ -396,13 +464,20 @@ onMounted(() => {
             >
               <FileText class="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
               <div class="min-w-0 flex-1">
-                <p class="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                  {{ doc.title || doc.fileName }}
-                </p>
+                <div class="flex items-center gap-1.5">
+                  <span class="shrink-0 rounded bg-indigo-50 px-1 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                    {{ extractCompanyName(doc) }}
+                  </span>
+                  <p class="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                    {{ doc.title || doc.fileName }}
+                  </p>
+                </div>
                 <p class="mt-0.5 truncate font-mono text-[11px] text-slate-500">{{ doc.fileName }}</p>
                 <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <StatusBadge kind="access" :value="doc.accessLevel" />
-                  <span class="font-mono text-[10px] text-slate-500">{{ doc.chunkCount }} chunks</span>
+                  <span class="font-mono text-[10px] text-slate-500">
+                    {{ doc.chunkCount.toLocaleString() }} chunks
+                  </span>
                 </div>
               </div>
             </button>
@@ -414,12 +489,20 @@ onMounted(() => {
           <div
             class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-4 py-3 dark:border-slate-800/80"
           >
-            <div>
-              <h3 class="text-sm font-semibold text-slate-900 dark:text-white">
-                {{ selectedDoc?.title || '请选择左侧文档' }}
-              </h3>
-              <p v-if="selectedDoc" class="font-mono text-[11px] text-slate-500">
-                共 {{ docChunks.length }} 个语义切片 · {{ selectedDoc.fileName }}
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="selectedDoc"
+                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                >
+                  {{ extractCompanyName(selectedDoc) }}
+                </span>
+                <h3 class="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                  {{ selectedDoc?.title || '请选择左侧文档' }}
+                </h3>
+              </div>
+              <p v-if="selectedDoc" class="mt-0.5 font-mono text-[11px] text-slate-500">
+                共 {{ docChunks.length.toLocaleString() }} 个语义切片 · {{ selectedDoc.fileName }}
               </p>
             </div>
             <input

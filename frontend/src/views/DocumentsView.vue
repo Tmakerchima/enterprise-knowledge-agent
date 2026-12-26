@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   UploadCloud,
   FileText,
@@ -10,14 +11,21 @@ import {
   X,
   Loader2,
   AlertCircle,
-  Search
+  Search,
+  FilterX
 } from 'lucide-vue-next'
 import { useDocumentsStore } from '@/stores/documents'
 import { useToastStore } from '@/stores/toast'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { AccessLevel, DocumentItem } from '@/types/api'
 import { formatBytes, formatDateTime } from '@/utils/format'
+import {
+  categoryLabel,
+  extractCompanyName,
+  summarizeCorpusProvenance
+} from '@/utils/corpusMeta'
 
+const route = useRoute()
 const docsStore = useDocumentsStore()
 const toast = useToastStore()
 
@@ -30,7 +38,9 @@ const uploadForm = reactive({
   accessLevel: 'ALL_EMPLOYEES' as AccessLevel
 })
 
-const searchFilter = ref('')
+const searchFilter = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const companyFilter = ref(typeof route.query.company === 'string' ? route.query.company : '')
+const categoryFilter = ref(typeof route.query.category === 'string' ? route.query.category : '')
 const statusFilter = ref('')
 const accessFilter = ref('')
 
@@ -40,19 +50,48 @@ const retryingId = ref<string | null>(null)
 
 const ACCEPTED_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md']
 
+const provenance = computed(() => summarizeCorpusProvenance(docsStore.documents))
+
+const hasActiveFilters = computed(() =>
+  Boolean(
+    searchFilter.value.trim() ||
+      companyFilter.value ||
+      categoryFilter.value ||
+      statusFilter.value ||
+      accessFilter.value
+  )
+)
+
 const filteredDocuments = computed(() => {
   const q = searchFilter.value.trim().toLowerCase()
   return docsStore.documents.filter((doc) => {
+    const company = extractCompanyName(doc)
+    if (companyFilter.value && company !== companyFilter.value) return false
+    if (categoryFilter.value && (doc.category || 'GENERAL') !== categoryFilter.value) return false
     if (statusFilter.value && doc.status !== statusFilter.value) return false
     if (accessFilter.value && doc.accessLevel !== accessFilter.value) return false
     if (!q) return true
     return (
       (doc.title || '').toLowerCase().includes(q) ||
       doc.fileName.toLowerCase().includes(q) ||
-      (doc.category || '').toLowerCase().includes(q)
+      company.toLowerCase().includes(q) ||
+      (doc.category || '').toLowerCase().includes(q) ||
+      categoryLabel(doc.category).toLowerCase().includes(q)
     )
   })
 })
+
+const filteredChunkSum = computed(() =>
+  filteredDocuments.value.reduce((sum, doc) => sum + (doc.chunkCount || 0), 0)
+)
+
+function clearFilters() {
+  searchFilter.value = ''
+  companyFilter.value = ''
+  categoryFilter.value = ''
+  statusFilter.value = ''
+  accessFilter.value = ''
+}
 
 function validateAndSetFile(file: File | null) {
   if (!file) return
@@ -220,12 +259,15 @@ onUnmounted(() => {
                 业务分类 (Category)
               </label>
               <select v-model="uploadForm.category" class="input-field">
-                <option value="GENERAL">GENERAL (综合)</option>
+                <option value="GENERAL">GENERAL (综合制度)</option>
                 <option value="HR">HR (人力资源 / 员工手册)</option>
                 <option value="TRAVEL">TRAVEL (差旅报销)</option>
-                <option value="FINANCE">FINANCE (财务制度)</option>
+                <option value="FINANCE">FINANCE (财务与采购)</option>
                 <option value="SUPPORT">SUPPORT (产品售后 / SLA)</option>
                 <option value="LEGAL">LEGAL (合同与法务)</option>
+                <option value="SECURITY">SECURITY (信息安全)</option>
+                <option value="ENGINEERING">ENGINEERING (工程规范)</option>
+                <option value="CULTURE">CULTURE (企业文化)</option>
               </select>
             </div>
 
@@ -267,44 +309,112 @@ onUnmounted(() => {
     <!-- Document Table Card -->
     <div class="card overflow-hidden">
       <div
-        class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5 dark:border-slate-800/80"
+        class="space-y-3 border-b border-slate-200/80 px-5 py-3.5 dark:border-slate-800/80"
       >
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              v-model="searchFilter"
-              type="text"
-              class="input-field !w-52 !py-1.5 pl-8 text-xs"
-              placeholder="搜索标题、文件名、分类..."
-            />
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative">
+              <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                v-model="searchFilter"
+                type="text"
+                class="input-field !w-56 !py-1.5 pl-8 text-xs"
+                placeholder="搜索标题、企业名称、文件名..."
+              />
+            </div>
+
+            <select v-model="companyFilter" class="input-field !w-44 !py-1.5 text-xs">
+              <option value="">全部企业来源 ({{ provenance.uniqueCompanies }})</option>
+              <option v-for="c in provenance.byCompany" :key="c.company" :value="c.company">
+                {{ c.company }} ({{ c.documentCount }})
+              </option>
+            </select>
+
+            <select v-model="categoryFilter" class="input-field !w-44 !py-1.5 text-xs">
+              <option value="">全部分类 ({{ provenance.uniqueCategories }})</option>
+              <option v-for="cat in provenance.byCategory" :key="cat.category" :value="cat.category">
+                {{ cat.label }} ({{ cat.documentCount }})
+              </option>
+            </select>
+
+            <select v-model="accessFilter" class="input-field !w-36 !py-1.5 text-xs">
+              <option value="">全部密级</option>
+              <option value="ALL_EMPLOYEES">全员可见</option>
+              <option value="FINANCE">仅财务 / 管理员</option>
+              <option value="ADMIN_ONLY">仅管理员</option>
+            </select>
+
+            <select v-model="statusFilter" class="input-field !w-32 !py-1.5 text-xs">
+              <option value="">全部状态</option>
+              <option value="READY">READY 已就绪</option>
+              <option value="PENDING">PENDING 排队中</option>
+              <option value="PARSING">PARSING 解析中</option>
+              <option value="CHUNKING">CHUNKING 分块中</option>
+              <option value="EMBEDDING">EMBEDDING 向量化</option>
+              <option value="FAILED">FAILED 失败</option>
+            </select>
+
+            <button
+              v-if="hasActiveFilters"
+              type="button"
+              class="btn-ghost !px-2 !py-1.5 text-xs text-slate-500"
+              @click="clearFilters"
+            >
+              <FilterX class="h-3.5 w-3.5" />
+              重置
+            </button>
           </div>
-          <select v-model="statusFilter" class="input-field !w-36 !py-1.5 text-xs">
-            <option value="">全部状态</option>
-            <option value="READY">READY 已就绪</option>
-            <option value="PENDING">PENDING 排队中</option>
-            <option value="PARSING">PARSING 解析中</option>
-            <option value="CHUNKING">CHUNKING 分块中</option>
-            <option value="EMBEDDING">EMBEDDING 向量化</option>
-            <option value="FAILED">FAILED 失败</option>
-          </select>
-          <select v-model="accessFilter" class="input-field !w-40 !py-1.5 text-xs">
-            <option value="">全部密级</option>
-            <option value="ALL_EMPLOYEES">全员可见</option>
-            <option value="FINANCE">仅财务 / 管理员</option>
-            <option value="ADMIN_ONLY">仅管理员</option>
-          </select>
+
+          <button
+            type="button"
+            class="btn-secondary !py-1.5 text-xs"
+            :disabled="docsStore.loading"
+            @click="docsStore.fetchDocuments()"
+          >
+            <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': docsStore.loading }" />
+            刷新列表
+          </button>
         </div>
 
-        <button
-          type="button"
-          class="btn-secondary !py-1.5 text-xs"
-          :disabled="docsStore.loading"
-          @click="docsStore.fetchDocuments()"
-        >
-          <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': docsStore.loading }" />
-          刷新列表
-        </button>
+        <!-- Category Quick Pills + Matching Summary -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+          <div v-if="provenance.byCategory.length > 1" class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+              :class="
+                !categoryFilter
+                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+              "
+              @click="categoryFilter = ''"
+            >
+              全部
+            </button>
+            <button
+              v-for="cat in provenance.byCategory.slice(0, 8)"
+              :key="cat.category"
+              type="button"
+              class="rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+              :class="
+                categoryFilter === cat.category
+                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+              "
+              @click="categoryFilter = categoryFilter === cat.category ? '' : cat.category"
+            >
+              {{ cat.label }} · {{ cat.documentCount }}
+            </button>
+          </div>
+
+          <p class="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            匹配
+            <strong class="text-slate-900 dark:text-white">{{ filteredDocuments.length }}</strong>
+            / {{ docsStore.documents.length }} 份文档 · 共
+            <strong class="text-indigo-600 dark:text-indigo-400">{{ filteredChunkSum.toLocaleString() }}</strong>
+            条知识切片
+          </p>
+        </div>
       </div>
 
       <div class="overflow-x-auto">
@@ -313,7 +423,7 @@ onUnmounted(() => {
             class="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-[#141822]"
           >
             <tr>
-              <th class="px-5 py-3">文档名称</th>
+              <th class="px-5 py-3">文档名称与企业来源</th>
               <th class="px-4 py-3">分类与密级</th>
               <th class="px-4 py-3">索引状态</th>
               <th class="px-4 py-3">切片数 / 大小</th>
@@ -336,8 +446,15 @@ onUnmounted(() => {
                 <div class="flex items-start gap-2.5">
                   <FileText class="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
                   <div class="min-w-0">
-                    <p class="font-semibold text-slate-900 dark:text-slate-100">{{ doc.title }}</p>
-                    <p class="font-mono text-[11px] text-slate-500">{{ doc.fileName }}</p>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span
+                        class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                      >
+                        {{ extractCompanyName(doc) }}
+                      </span>
+                      <p class="font-semibold text-slate-900 dark:text-slate-100">{{ doc.title }}</p>
+                    </div>
+                    <p class="mt-0.5 font-mono text-[11px] text-slate-500">{{ doc.fileName }}</p>
                     <p
                       v-if="doc.errorMessage"
                       class="mt-1 flex items-center gap-1 text-[11px] text-rose-600 dark:text-rose-400"
@@ -351,8 +468,8 @@ onUnmounted(() => {
               <td class="px-4 py-3.5">
                 <div class="flex flex-col items-start gap-1">
                   <StatusBadge kind="access" :value="doc.accessLevel" />
-                  <span v-if="doc.category" class="font-mono text-[10px] text-slate-500">
-                    {{ doc.category }}
+                  <span v-if="doc.category" class="text-[11px] text-slate-500 dark:text-slate-400">
+                    {{ categoryLabel(doc.category) }}
                   </span>
                 </div>
               </td>
@@ -360,7 +477,7 @@ onUnmounted(() => {
                 <StatusBadge kind="document" :value="doc.status" />
               </td>
               <td class="px-4 py-3.5 font-mono text-slate-600 dark:text-slate-300">
-                <div>{{ doc.chunkCount }} chunks</div>
+                <div>{{ doc.chunkCount.toLocaleString() }} chunks</div>
                 <div class="text-[11px] text-slate-400">{{ formatBytes(doc.fileSizeBytes) }}</div>
               </td>
               <td class="px-4 py-3.5 font-mono text-[11px] text-slate-500">
@@ -423,7 +540,7 @@ onUnmounted(() => {
               文档切片预览 · {{ docsStore.selectedDocument.title }}
             </h3>
             <p class="font-mono text-[11px] text-slate-500">
-              {{ docsStore.selectedDocument.fileName }} · 共 {{ docsStore.chunks.length }} 个切片
+              {{ extractCompanyName(docsStore.selectedDocument) }} · {{ docsStore.selectedDocument.fileName }} · 共 {{ docsStore.chunks.length.toLocaleString() }} 个切片
             </p>
           </div>
           <button type="button" class="btn-ghost !p-1" @click="docsStore.closeChunksModal()">

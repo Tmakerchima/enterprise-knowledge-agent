@@ -12,7 +12,9 @@ import {
   History,
   ArrowRight,
   RefreshCw,
-  ShieldAlert
+  ShieldAlert,
+  Building2,
+  Tags
 } from 'lucide-vue-next'
 import { adminApi, agentApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -28,6 +30,7 @@ import {
   formatLatency,
   generateIdempotencyKey
 } from '@/utils/format'
+import { extractCompanyName, summarizeCorpusProvenance } from '@/utils/corpusMeta'
 
 const auth = useAuthStore()
 const docsStore = useDocumentsStore()
@@ -37,6 +40,13 @@ const overview = ref<AdminOverview | null>(null)
 const pendingApprovals = ref<ApprovalRequest[]>([])
 const loading = ref(false)
 const decidingId = ref<string | null>(null)
+
+const provenance = computed(() => summarizeCorpusProvenance(docsStore.documents))
+
+const totalChunksDisplay = computed(() => {
+  const count = overview.value?.totalChunks ?? docsStore.stats.totalChunks
+  return `${count.toLocaleString()} 条`
+})
 
 const kpiCards = computed(() => {
   const o = overview.value
@@ -52,9 +62,12 @@ const kpiCards = computed(() => {
       tone: 'text-indigo-600 bg-indigo-50 dark:text-indigo-400 dark:bg-indigo-500/15'
     },
     {
-      label: '已索引分块 (Chunks)',
-      value: String(o?.totalChunks ?? dStats.totalChunks),
-      sub: '向量 + 关键词双索引',
+      label: '已索引企业知识条目 (Chunks)',
+      value: totalChunksDisplay.value,
+      sub:
+        provenance.value.uniqueCompanies > 0
+          ? `覆盖 ${provenance.value.uniqueCompanies} 家企业 · ${provenance.value.uniqueCategories} 个领域`
+          : '向量 + 关键词双索引',
       icon: Layers,
       tone: 'text-violet-600 bg-violet-50 dark:text-violet-400 dark:bg-violet-500/15'
     },
@@ -67,7 +80,7 @@ const kpiCards = computed(() => {
     },
     {
       label: '累计检索与问答',
-      value: o ? String(o.totalQueries) : '—',
+      value: o ? o.totalQueries.toLocaleString() : '—',
       sub: o ? `会话总数 ${o.totalConversations}` : '暂无统计数据',
       icon: MessageSquareText,
       tone: 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-500/15'
@@ -89,7 +102,12 @@ const kpiCards = computed(() => {
   ]
 })
 
-const recentDocuments = computed(() => docsStore.documents.slice(0, 6))
+const recentDocuments = computed(() => docsStore.documents.slice(0, 8))
+
+function companySharePct(chunkCount: number): number {
+  const max = provenance.value.byCompany[0]?.chunkCount || 1
+  return Math.max(6, Math.round((chunkCount / max) * 100))
+}
 
 async function loadDashboard() {
   loading.value = true
@@ -159,7 +177,7 @@ onMounted(() => {
           欢迎回来，{{ auth.user?.fullName || '企业成员' }}
         </h2>
         <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          实时监控企业知识库索引进度、检索性能、Token 成本与人工审批队列。
+          实时监控企业知识库索引进度、权威来源覆盖、检索性能与人工审批队列。
         </p>
       </div>
       <button type="button" class="btn-secondary text-xs" :disabled="loading" @click="loadDashboard">
@@ -186,6 +204,87 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Dynamic Enterprise Knowledge Sources & Category Breakdown Card -->
+    <div
+      v-if="provenance.totalDocuments > 0"
+      class="card overflow-hidden"
+      data-testid="corpus-provenance-card"
+    >
+      <div
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-5 py-3.5 dark:border-slate-800/80"
+      >
+        <div class="flex items-center gap-2">
+          <Building2 class="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <div>
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">企业知识来源与分类分布</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              实时统计自当前工作区已索引文档：共 {{ provenance.uniqueCompanies }} 个企业来源、{{ provenance.totalDocuments }} 份文档、{{ provenance.totalChunks.toLocaleString() }} 条知识切片
+            </p>
+          </div>
+        </div>
+        <RouterLink to="/documents" class="btn-ghost text-xs text-indigo-600 dark:text-indigo-400">
+          按来源浏览文档
+          <ArrowRight class="h-3.5 w-3.5" />
+        </RouterLink>
+      </div>
+
+      <div class="grid gap-6 p-5 lg:grid-cols-12">
+        <!-- By Company -->
+        <div class="space-y-3 lg:col-span-7">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            企业官方手册与制度来源 (按切片数排序)
+          </p>
+          <div class="grid gap-2.5 sm:grid-cols-2">
+            <RouterLink
+              v-for="item in provenance.byCompany"
+              :key="item.company"
+              :to="{ path: '/documents', query: { company: item.company } }"
+              class="group rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition-all hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-[#0d1017] dark:hover:border-indigo-500/40 dark:hover:bg-indigo-500/10"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-xs font-semibold text-slate-900 group-hover:text-indigo-700 dark:text-slate-100 dark:group-hover:text-indigo-300">
+                  {{ item.company }}
+                </span>
+                <span class="shrink-0 font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                  {{ item.chunkCount.toLocaleString() }} 条
+                </span>
+              </div>
+              <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                <div
+                  class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all"
+                  :style="{ width: `${companySharePct(item.chunkCount)}%` }"
+                />
+              </div>
+              <p class="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {{ item.documentCount }} 份文档 · {{ item.readyCount }} 就绪
+              </p>
+            </RouterLink>
+          </div>
+        </div>
+
+        <!-- By Category -->
+        <div class="space-y-3 lg:col-span-5">
+          <div class="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <Tags class="h-3.5 w-3.5" />
+            <span>业务知识领域分布</span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <RouterLink
+              v-for="cat in provenance.byCategory"
+              :key="cat.category"
+              :to="{ path: '/documents', query: { category: cat.category } }"
+              class="inline-flex items-center gap-2 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-slate-800 dark:bg-[#141822] dark:hover:border-indigo-500/40"
+            >
+              <span class="font-medium text-slate-800 dark:text-slate-200">{{ cat.label }}</span>
+              <span class="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {{ cat.documentCount }}篇 · {{ cat.chunkCount.toLocaleString() }}条
+              </span>
+            </RouterLink>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Main 2-Column Content -->
     <div class="grid gap-6 lg:grid-cols-3">
       <!-- Recent Document Processing Queue -->
@@ -200,7 +299,7 @@ onMounted(() => {
             </p>
           </div>
           <RouterLink to="/documents" class="btn-ghost text-xs text-indigo-600 dark:text-indigo-400">
-            管理全部文档
+            管理全部文档 ({{ docsStore.documents.length }})
             <ArrowRight class="h-3.5 w-3.5" />
           </RouterLink>
         </div>
@@ -224,7 +323,12 @@ onMounted(() => {
             class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
           >
             <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  class="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                >
+                  {{ extractCompanyName(doc) }}
+                </span>
                 <p class="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
                   {{ doc.title || doc.fileName }}
                 </p>
@@ -235,7 +339,7 @@ onMounted(() => {
                 <span>·</span>
                 <span>{{ formatBytes(doc.fileSizeBytes) }}</span>
                 <span>·</span>
-                <span>{{ doc.chunkCount }} chunks</span>
+                <span>{{ doc.chunkCount.toLocaleString() }} chunks</span>
                 <span>·</span>
                 <span>{{ formatDateTime(doc.createdAt) }}</span>
               </p>

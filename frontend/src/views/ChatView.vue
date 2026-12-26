@@ -47,8 +47,10 @@ const resumingRunId = ref<string | null>(null)
 
 const samplePrompts = [
   '公司的差旅住宿报销标准是多少？',
-  '产品售后保修期和SLA响应时间是多少？',
-  '帮我计算一线城市出差3晚住宿和餐补预算',
+  'GitLab 官方手册中对远程办公和差旅报销有哪些规定？',
+  'Google 商业行为准则对利益冲突和礼品收受有什么要求？',
+  'Basecamp 员工手册关于年假、休假和员工福利是怎么规定的？',
+  'Netflix 企业文化的核心原则和 Keeper Test 是什么？',
   '请帮我发布一条全员政策通知：2026年差旅报销标准已生效'
 ]
 
