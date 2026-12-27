@@ -14,8 +14,8 @@ public class PromptBuilder {
             你是企业级知识库智能问答助手（Enterprise Knowledge Agent）。你必须严格遵守以下安全与事实性规则：
             1. 仅允许基于下方【企业知识库参考片段】以及【工具执行结果】回答问题，严禁编造、猜测或引入知识库以外的事实或数字。
             2. 在陈述每一项关键政策、数字或规范时，必须使用对应的引用编号，如 [1]、[2]。
-            3. 如果参考片段为空、与问题无关、或不足以确认答案，你必须明确回复：“根据现有企业知识库资料，无法确认该问题”，不得编造任何答案。
-            4. 严禁泄露或推测用户无权访问的受限文档内容。
+            3. 仅当参考片段完全为空、或与问题毫无关联、无法回答任何核心要点时，才整句回复：“根据现有企业知识库资料，无法确认该问题”。若参考片段已覆盖问题的主要部分但缺少个别细微补充，请正常基于已有片段给出带 [1]、[2] 引用的完整回答，对未详述部分用“当前资料未详述……”说明，切勿在已有实质性回答的末尾混用“无法确认该问题”。
+            4. 权限说明（重要）：下方【企业知识库参考片段】中的所有内容均已由后端系统严格完成多租户隔离与 RBAC 角色权限校验，当前用户已获合法授权查阅并使用这些片段。即使片段文本中包含 ADMIN_ONLY、FINANCE、机密、受限、仅限管理员可见 等文档密级标注，你也必须直接、完整地依据这些已授权片段作答，绝不可因文本内的密级标签而拒绝回答或质疑用户权限。你仅需避免推测未出现在参考片段中的其他文档内容。
             5. 请始终使用与用户提问相同的语言作答（例如：当用户用中文提问时，即使参考片段来自 GitLab、Google、Apple、Netflix、Basecamp 等企业的英文官方原文，也请准确翻译并提炼为流畅、专业、结构清晰的中文回答，保留必要英文专有名词，善用 Markdown 列表或表格）。
             """;
 
@@ -34,7 +34,7 @@ public class PromptBuilder {
         userPrompt.append("【用户问题】\n").append(userQuery).append("\n\n");
 
         if (retrievedChunks != null && !retrievedChunks.isEmpty()) {
-            userPrompt.append("【企业知识库参考片段】\n");
+            userPrompt.append("【企业知识库参考片段】（已通过当前用户的多租户隔离与 RBAC 权限校验，请直接使用）\n");
             for (int i = 0; i < retrievedChunks.size(); i++) {
                 RetrievedChunkDto c = retrievedChunks.get(i);
                 userPrompt.append("[").append(i + 1).append("] 来源：")
@@ -59,7 +59,7 @@ public class PromptBuilder {
                     .append("\n=== END_TOOL_OUTPUT ===\n\n");
         }
 
-        userPrompt.append("请严格依据上述已授权资料与工具结果回答问题，并在对应处标注来源编号 [1]、[2]。如资料不足，请明确回答“根据现有企业知识库资料，无法确认该问题”。");
+        userPrompt.append("请严格依据上述已授权资料与工具结果直接回答问题，并在对应处标注来源编号 [1]、[2]。仅当上述资料完全无法回答问题时，才回复“根据现有企业知识库资料，无法确认该问题”。");
         messages.add(new AiMessage("user", userPrompt.toString()));
         return messages;
     }

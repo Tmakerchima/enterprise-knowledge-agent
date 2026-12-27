@@ -26,6 +26,7 @@ public class HybridRetrievalService {
 
     private final VectorStore vectorStore;
     private final LexicalScorer lexicalScorer;
+    private final BilingualQueryExpander queryExpander;
     private final Reranker reranker;
     private final AiModelClient aiModelClient;
     private final AiUsageService aiUsageService;
@@ -37,6 +38,7 @@ public class HybridRetrievalService {
 
     public HybridRetrievalService(VectorStore vectorStore,
                                   LexicalScorer lexicalScorer,
+                                  BilingualQueryExpander queryExpander,
                                   Reranker reranker,
                                   AiModelClient aiModelClient,
                                   AiUsageService aiUsageService,
@@ -47,6 +49,7 @@ public class HybridRetrievalService {
                                   JsonUtils jsonUtils) {
         this.vectorStore = vectorStore;
         this.lexicalScorer = lexicalScorer;
+        this.queryExpander = queryExpander;
         this.reranker = reranker;
         this.aiModelClient = aiModelClient;
         this.aiUsageService = aiUsageService;
@@ -115,12 +118,16 @@ public class HybridRetrievalService {
         UUID scopeWs = accessControl.resolveTargetWorkspaceScope(principal, requestedWorkspaceId);
         Set<DocumentAccessLevel> allowedAccessLevels = accessControl.resolveAllowedAccessLevels(principal, requestedAccessFilter);
 
+        // Lightweight CN->EN domain expansion for cross-lingual retrieval (keeps displayed query untouched)
+        List<String> englishAliases = queryExpander.expandEnglishAliases(query);
+        String expandedQuery = queryExpander.buildExpandedEmbeddingText(query, englishAliases);
+
         // 1. Vector retrieval (if HYBRID or VECTOR)
         Map<UUID, Double> vectorScoreByChunk = new HashMap<>();
         Map<UUID, Integer> vectorRankByChunk = new HashMap<>();
         List<ChunkLexicalProjection> vectorHitProjections = new ArrayList<>();
         if (mode == RetrievalMode.HYBRID || mode == RetrievalMode.VECTOR) {
-            AiEmbeddingResponse embResp = aiModelClient.embed(List.of(query));
+            AiEmbeddingResponse embResp = aiModelClient.embed(List.of(expandedQuery));
             if (recordAuditLogs) {
                 aiUsageService.recordUsage(
                         principal.workspaceId(), principal.userId(), null, "QUERY_EMBEDDING",
@@ -167,8 +174,8 @@ public class HybridRetrievalService {
             return new RetrievalOutcome(emptyResp, List.of(), false, 0.0, 0.0);
         }
 
-        // 2. Keyword BM25 retrieval on lightweight projections
-        Map<UUID, LexicalResult> lexicalMap = lexicalScorer.scoreAll(query, permittedChunks);
+        // 2. Keyword BM25 retrieval on lightweight projections (with CN->EN domain alias boost)
+        Map<UUID, LexicalResult> lexicalMap = lexicalScorer.scoreAll(query, englishAliases, permittedChunks);
         Map<UUID, Integer> keywordRankByChunk = new HashMap<>();
         if (mode == RetrievalMode.HYBRID || mode == RetrievalMode.KEYWORD) {
             List<LexicalResult> sortedLex = lexicalMap.values().stream()

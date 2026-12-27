@@ -135,7 +135,7 @@ public class RagEvaluationService {
                         query, outcome.searchResponse().results(), null, List.of());
                 AiChatResponse chatResp = aiModelClient.chat(new AiChatRequest(messages, true, query));
                 answer = chatResp.content();
-                actualGrounded = !answer.contains("无法确认该问题");
+                actualGrounded = !com.enterprise.knowledge.agent.AgentExecutionService.isFullRefusalAnswer(answer);
             }
 
             List<String> retrievedFiles = outcome.searchResponse().results().stream()

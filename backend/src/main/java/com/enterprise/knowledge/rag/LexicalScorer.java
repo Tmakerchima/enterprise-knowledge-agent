@@ -69,12 +69,33 @@ public class LexicalScorer {
     }
 
     public Map<UUID, LexicalResult> scoreAll(String query, List<ChunkLexicalProjection> corpus) {
+        return scoreAll(query, List.of(), corpus);
+    }
+
+    public Map<UUID, LexicalResult> scoreAll(String query, List<String> expandedAliasTerms, List<ChunkLexicalProjection> corpus) {
         Map<UUID, LexicalResult> results = new HashMap<>(corpus == null ? 0 : (int) (corpus.size() / 0.75f) + 1);
         if (corpus == null || corpus.isEmpty()) {
             return results;
         }
-        List<String> queryTerms = extractDistinctiveTerms(query);
-        if (queryTerms.isEmpty()) {
+        List<String> originalTerms = extractDistinctiveTerms(query);
+        LinkedHashSet<String> mergedTerms = new LinkedHashSet<>(originalTerms);
+        List<String> cleanAliases = new ArrayList<>();
+        if (expandedAliasTerms != null) {
+            for (String alias : expandedAliasTerms) {
+                if (alias != null && !alias.isBlank()) {
+                    String norm = alias.trim().toLowerCase(Locale.ROOT);
+                    if (!mergedTerms.contains(norm)) {
+                        mergedTerms.add(norm);
+                        cleanAliases.add(norm);
+                    }
+                }
+            }
+        }
+        List<String> allTerms = new ArrayList<>(mergedTerms);
+        int origCount = originalTerms.size();
+        int aliasCount = cleanAliases.size();
+
+        if (allTerms.isEmpty()) {
             for (ChunkLexicalProjection chunk : corpus) {
                 results.put(chunk.id(), new LexicalResult(chunk, 0.0, 0.0, 0));
             }
@@ -82,7 +103,7 @@ public class LexicalScorer {
         }
 
         int n = corpus.size();
-        int termCount = queryTerms.size();
+        int termCount = allTerms.size();
         int[] df = new int[termCount];
         int[][] tfMatrix = new int[n][termCount];
         int[] docLengths = new int[n];
@@ -100,7 +121,7 @@ public class LexicalScorer {
             totalLen += chunk.content() == null ? 0 : chunk.content().length();
 
             for (int t = 0; t < termCount; t++) {
-                int tf = countOccurrences(searchable, queryTerms.get(t));
+                int tf = countOccurrences(searchable, allTerms.get(t));
                 if (tf > 0) {
                     tfMatrix[i][t] = tf;
                     df[t]++;
@@ -111,20 +132,22 @@ public class LexicalScorer {
         double avgLen = Math.max(1.0, (double) totalLen / n);
         double k1 = 1.5;
         double b = 0.75;
-        double maxTheoretical = 0.0;
+        double maxTheoreticalOrig = 0.0;
         double[] idfArr = new double[termCount];
 
         for (int t = 0; t < termCount; t++) {
-            String term = queryTerms.get(t);
+            String term = allTerms.get(t);
             double idf = Math.log(1.0 + (n - df[t] + 0.5) / (df[t] + 0.5));
             double boost = term.matches(".*[0-9].*") || term.matches("[a-z0-9]+") ? 1.35 : 1.0;
-            double weightedIdf = idf * boost;
+            // Expanded English aliases carry slightly softer weight than explicit original terms
+            double aliasFactor = (t >= origCount) ? 0.85 : 1.0;
+            double weightedIdf = idf * boost * aliasFactor;
             idfArr[t] = weightedIdf;
-            maxTheoretical += weightedIdf;
+            if (t < origCount) {
+                maxTheoreticalOrig += weightedIdf;
+            }
         }
-        if (maxTheoretical <= 1e-6) {
-            maxTheoretical = 1.0;
-        }
+        double maxTheoretical = maxTheoreticalOrig > 1e-6 ? maxTheoreticalOrig : 1.0;
 
         double maxRawBm25 = 0.0;
         double[] rawScores = new double[n];
@@ -135,21 +158,28 @@ public class LexicalScorer {
         for (int i = 0; i < n; i++) {
             double docLen = docLengths[i];
             double score = 0.0;
-            int matched = 0;
+            int origMatched = 0;
+            int aliasMatched = 0;
             int[] row = tfMatrix[i];
 
             for (int t = 0; t < termCount; t++) {
                 int tf = row[t];
                 if (tf > 0) {
-                    matched++;
+                    if (t < origCount) {
+                        origMatched++;
+                    } else {
+                        aliasMatched++;
+                    }
                     double numerator = tf * (k1 + 1.0);
                     double denominator = tf + k1 * (1.0 - b + b * (docLen / avgLen));
                     score += idfArr[t] * (numerator / denominator);
                 }
             }
             rawScores[i] = score;
-            coverages[i] = (double) matched / termCount;
-            matchedCounts[i] = matched;
+            double origCov = origCount > 0 ? (double) origMatched / origCount : 0.0;
+            double aliasCov = aliasCount > 0 ? Math.min(1.0, (double) aliasMatched / Math.min(3, aliasCount)) * 0.85 : 0.0;
+            coverages[i] = Math.min(1.0, Math.max(origCov, aliasCov));
+            matchedCounts[i] = origMatched + aliasMatched;
             if (score > maxRawBm25) {
                 maxRawBm25 = score;
             }

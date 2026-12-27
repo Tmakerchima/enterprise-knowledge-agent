@@ -36,6 +36,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -51,6 +52,7 @@ import java.util.stream.Collectors;
 public class AgentExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentExecutionService.class);
+    private static final Pattern CITATION_REF_PATTERN = Pattern.compile("\\[\\d+]");
 
     private final AgentStateMachine stateMachine;
     private final AgentPlanner planner;
@@ -752,7 +754,7 @@ public class AgentExecutionService {
         }
 
         String finalAnswer = aiResponse.content();
-        boolean finalGrounded = hasEvidence && !finalAnswer.contains("无法确认该问题");
+        boolean finalGrounded = hasEvidence && !isFullRefusalAnswer(finalAnswer);
         List<CitationDto> finalCitations = finalGrounded ? citations : List.of();
 
         recordTrace(run, stepCounter.incrementAndGet(), fromBeforeSynth, AgentRunState.SYNTHESIZING,
@@ -1055,6 +1057,19 @@ public class AgentExecutionService {
         if (json == null || json.isBlank()) return List.of();
         List<CitationDto> parsed = jsonUtils.fromJson(json, new TypeReference<>() {});
         return parsed != null ? parsed : List.of();
+    }
+
+    public static boolean isFullRefusalAnswer(String answer) {
+        if (answer == null || answer.isBlank()) {
+            return true;
+        }
+        String trimmed = answer.trim();
+        if (trimmed.startsWith("根据现有企业知识库资料，无法确认")) {
+            return true;
+        }
+        boolean hasInlineCitations = CITATION_REF_PATTERN.matcher(trimmed).find();
+        return !hasInlineCitations
+                && (trimmed.contains("无法确认该问题") || trimmed.contains("根据现有企业知识库资料，无法确认"));
     }
 
     private void sleepQuietly(long ms) {
