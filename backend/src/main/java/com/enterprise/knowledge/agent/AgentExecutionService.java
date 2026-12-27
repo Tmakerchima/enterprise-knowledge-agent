@@ -155,12 +155,17 @@ public class AgentExecutionService {
         this.userRepository = userRepository;
     }
 
-    // 执行过程直播回调接口：供 SSE 流式问答实时接收进度状态、引用卡片、打字机文字和待审批提醒
+    // 执行过程直播回调接口：供 SSE 流式问答实时接收进度状态、细粒度思考步骤、推理流、引用卡片、打字机文字和待审批提醒
     public interface AgentEventListener {
         // 状态机每切到下一站时通知前端更新进度条
         default void onStatus(UUID runId, UUID conversationId, AgentRunState state, String stepName, String message) {}
+        // 每个具体执行步骤开始/完成/失败时推送细粒度卡片事件（供 Codex/Antigravity 风格时间线展示）
+        default void onStep(UUID runId, UUID conversationId, String stepId, AgentRunState state,
+                            String title, String detail, String status, String toolName, Long durationMs) {}
         // 检索完知识库立刻把引用出处卡片推给前端
         default void onCitations(UUID runId, boolean grounded, List<CitationDto> citations) {}
+        // 大模型输出深度思考过程（如 DeepSeek reasoning_content）时实时推送给前端
+        default void onReasoning(UUID runId, String delta) {}
         // 大模型每生成一小段新字就推给前端打字机展示
         default void onToken(UUID runId, String delta) {}
         // 遇到敏感操作暂停时推送审批卡片提醒
@@ -255,18 +260,29 @@ public class AgentExecutionService {
             long planStart = System.currentTimeMillis();
             // 切状态机到 PLANNING 并向前端直播进度
             AgentRunState from = transitionAndSave(run, AgentRunState.PLANNING, "plan_execution", cb, "正在分析意图与规划工具调用...");
+            // 推送细粒度“理解问题并规划步骤”开始事件
+            cb.onStep(run.getId(), run.getConversationId(), "plan_execution", AgentRunState.PLANNING,
+                    "理解问题并规划步骤", "分析提问意图、租户权限范围与候选工具...", "running", null, null);
             // 让规划器看懂问题并产出主工具与参数方案
             plan = planner.plan(userMessage, mode, topK);
             // 把方案 JSON 存盘方便中断后恢复
             run.setPlanJson(jsonUtils.toJson(plan));
             // 更新任务记录
             agentRunRepository.save(run);
+            // 计算意图规划耗时毫秒数
+            long planLatency = System.currentTimeMillis() - planStart;
             // 写入规划步骤轨迹
             recordTrace(run, stepCounter.incrementAndGet(), from, AgentRunState.PLANNING,
                     "plan_execution", plan.primaryTool(),
                     Map.of("message", userMessage, "mode", mode.name(), "topK", topK),
                     Map.of("primaryTool", plan.primaryTool(), "alsoRunRagSearch", plan.alsoRunRagSearch(), "rationale", plan.rationale()),
-                    "SUCCEEDED", 0, System.currentTimeMillis() - planStart, null);
+                    "SUCCEEDED", 0, planLatency, null);
+            // 推送意图规划完成事件（附选定工具、检索模式与耗时）
+            cb.onStep(run.getId(), run.getConversationId(), "plan_execution", AgentRunState.PLANNING,
+                    "完成意图规划",
+                    "选定工具 " + plan.primaryTool() + "（" + mode.name() + " · TopK=" + topK + "）"
+                            + (plan.alsoRunRagSearch() ? "，并联动知识库检索" : ""),
+                    "done", plan.primaryTool(), planLatency);
 
             // 检查点 1：规划刚结束如果用户按了暂停，就存好检查点优雅停下
             if (checkInterrupt(run, interruptFlag)) {
@@ -283,21 +299,37 @@ public class AgentExecutionService {
                     "正在校验工具参数 Schema (" + plan.primaryTool() + ")...");
             // 从工具箱取出计划要用的主工具
             AgentTool primaryTool = toolRegistry.getRequired(plan.primaryTool());
+            // 推送细粒度“校验工具参数”开始事件
+            cb.onStep(run.getId(), run.getConversationId(), "validate_tool_arguments", AgentRunState.TOOL_VALIDATION,
+                    "校验工具参数", "按 JSON Schema 检查 " + primaryTool.name() + " 输入参数...",
+                    "running", primaryTool.name(), null);
             // 运行参数安检员校验参数合法性
             try {
                 // 校验必填项、类型、枚举和数值范围
                 argumentValidator.validate(primaryTool, plan.toolArguments());
+                // 计算参数校验耗时
+                long valLatency = System.currentTimeMillis() - valStart;
                 // 安检通过，记一笔成功轨迹
                 recordTrace(run, stepCounter.incrementAndGet(), fromPlan, AgentRunState.TOOL_VALIDATION,
                         "validate_tool_arguments", primaryTool.name(),
                         plan.toolArguments(), Map.of("valid", true, "sensitive", primaryTool.sensitive()),
-                        "SUCCEEDED", 0, System.currentTimeMillis() - valStart, null);
+                        "SUCCEEDED", 0, valLatency, null);
+                // 推送工具参数安检通过事件（标明敏感或安全级别）
+                cb.onStep(run.getId(), run.getConversationId(), "validate_tool_arguments", AgentRunState.TOOL_VALIDATION,
+                        "工具参数安检通过",
+                        primaryTool.name() + " 参数合法（" + (primaryTool.sensitive() ? "敏感操作·需人工审批" : "只读安全操作") + "）",
+                        "done", primaryTool.name(), valLatency);
             } catch (ToolValidationException ex) {
+                // 计算校验失败耗时
+                long valLatency = System.currentTimeMillis() - valStart;
+                // 推送工具参数校验失败事件让前端时间线标红
+                cb.onStep(run.getId(), run.getConversationId(), "validate_tool_arguments", AgentRunState.TOOL_VALIDATION,
+                        "工具参数校验失败", ex.getMessage(), "failed", primaryTool.name(), valLatency);
                 // 安检不通过，把详细错题本记进轨迹并终止任务，绝不放行坏参数给工具
                 recordTrace(run, stepCounter.incrementAndGet(), fromPlan, AgentRunState.TOOL_VALIDATION,
                         "validate_tool_arguments", primaryTool.name(),
                         plan.toolArguments(), Map.of("valid", false, "errors", ex.getValidationErrors()),
-                        "FAILED", 0, System.currentTimeMillis() - valStart, ex.getMessage());
+                        "FAILED", 0, valLatency, ex.getMessage());
                 // 标记整次任务失败
                 failRun(run, "TOOL_VALIDATION_ERROR", ex.getMessage(), runStart);
                 // 向外抛出参数校验异常
@@ -335,16 +367,41 @@ public class AgentExecutionService {
                 // 提前把引用卡片推给前端点亮
                 cb.onCitations(run.getId(), grounded, citations);
             } else {
+                // 推送细粒度“执行业务工具”开始事件
+                cb.onStep(run.getId(), run.getConversationId(), "execute_tool", AgentRunState.TOOL_EXECUTING,
+                        "执行业务工具", "正在调用 " + primaryTool.name() + " 进行确定性计算/查询...",
+                        "running", primaryTool.name(), null);
                 // 主工具是计算器或文档目录时，进入 TOOL_EXECUTING 状态带超时重试跑完它
-                ToolExecOutcome toolOutcome = executeToolWithTimeoutAndRetry(
-                        run, primaryTool, toolContext, plan.toolArguments(), AgentRunState.TOOL_EXECUTING, stepCounter, cb);
+                ToolExecOutcome toolOutcome;
+                // 包裹业务工具执行以便失败时也同步推送失败步骤事件
+                try {
+                    // 带超时重试执行业务工具
+                    toolOutcome = executeToolWithTimeoutAndRetry(
+                            run, primaryTool, toolContext, plan.toolArguments(), AgentRunState.TOOL_EXECUTING, stepCounter, cb);
+                } catch (Exception ex) {
+                    // 工具执行失败时推送 failed 步骤事件避免前端转圈卡死
+                    cb.onStep(run.getId(), run.getConversationId(), "execute_tool", AgentRunState.TOOL_EXECUTING,
+                            "工具执行失败", ex.getMessage(), "failed", primaryTool.name(), null);
+                    // 继续向上抛给外层统一转 FAILED
+                    throw ex;
+                }
                 // 取出工具产出的精准文字总结
                 toolOutputSummary = toolOutcome.result().summaryText();
                 // 确定性工具计算结果本身天然有据可查
                 grounded = true;
+                // 推送业务工具执行完成事件（展示单行精简摘要与耗时）
+                cb.onStep(run.getId(), run.getConversationId(), "execute_tool", AgentRunState.TOOL_EXECUTING,
+                        "工具执行完成", compactStepSummary(toolOutputSummary, 120),
+                        "done", primaryTool.name(), toolOutcome.latencyMs());
 
                 // 如果计划要求顺带查制度原文（比如算完差旅预算附上差旅制度引用），就再跑一次 rag_search
                 if (plan.alsoRunRagSearch()) {
+                    // 记下联动检索开始时间
+                    long linkedRagStart = System.currentTimeMillis();
+                    // 推送联动知识库检索开始事件
+                    cb.onStep(run.getId(), run.getConversationId(), "execute_rag_search", AgentRunState.RETRIEVING,
+                            "混合检索企业知识库", "正在通过 PostgreSQL pgvector 语义向量 + BM25 关键词 RRF 融合检索...",
+                            "running", "rag_search", null);
                     // 取出知识检索工具
                     AgentTool ragTool = toolRegistry.getRequired("rag_search");
                     // 组装知识检索参数包
@@ -357,6 +414,14 @@ public class AgentExecutionService {
                     retrievedChunks = extractRetrievedChunks(ragResult.data());
                     // 提取补充出来的制度引用卡片
                     citations = extractCitations(ragResult.data());
+                    // 提取联动检索的最高相似度分和是否有据标志
+                    double linkedTopScore = extractDouble(ragResult.data().get("topScore"));
+                    // 判断联动检索是否命中高相关证据
+                    boolean linkedGrounded = Boolean.TRUE.equals(ragResult.data().get("grounded"));
+                    // 推送联动知识库检索完成事件
+                    cb.onStep(run.getId(), run.getConversationId(), "execute_rag_search", AgentRunState.RETRIEVING,
+                            "知识库检索完成", formatRagStepDetail(retrievedChunks, linkedTopScore, linkedGrounded),
+                            "done", "rag_search", System.currentTimeMillis() - linkedRagStart);
                     // 把补充制度引用也推给前端
                     cb.onCitations(run.getId(), true, citations);
                 }
@@ -979,10 +1044,16 @@ public class AgentExecutionService {
         agentRunRepository.save(run);
 
         // 记一笔“提交人工审批”的步骤轨迹
+        long approvalLatency = System.currentTimeMillis() - start;
+        // 写入人工审批等待轨迹
         recordTrace(run, stepCounter.incrementAndGet(), from, AgentRunState.AWAITING_APPROVAL,
                 "request_human_approval", tool.name(), plan.toolArguments(),
                 Map.of("approvalId", approval.getId().toString(), "status", "PENDING"),
-                "WAITING_APPROVAL", 0, System.currentTimeMillis() - start, null);
+                "WAITING_APPROVAL", 0, approvalLatency, null);
+        // 推送细粒度“已暂停并等待管理员审批”步骤事件
+        cb.onStep(run.getId(), run.getConversationId(), "await_human_approval", AgentRunState.AWAITING_APPROVAL,
+                "已暂停并等待管理员审批", "敏感操作 " + tool.name() + " 已生成审批单，等待管理员授权",
+                "done", tool.name(), approvalLatency);
 
         // 把待审批提示消息写进对话历史，并通过回调向流式前端推送审批卡片
         Message msg = persistAssistantMessage(principal.workspaceId(), conversation, run.getId(), pendingAnswer, true, List.of());
@@ -1024,22 +1095,43 @@ public class AgentExecutionService {
     // 内部小记录：打包单次知识库检索步骤带回的切片、引用和证据判定标志
     private record RagStepResult(List<RetrievedChunkDto> chunks, List<CitationDto> citations, boolean grounded) {}
 
-    // 专门运行 rag_search 工具的步骤封装：切到 RETRIEVING 状态并拆出切片、引用和 grounded 标记
+    // 专门运行 rag_search 工具的步骤封装：切到 RETRIEVING 状态、推送检索前后 step 事件并拆出切片、引用和 grounded 标记
     private RagStepResult executeRagStep(AgentRun run,
                                          AgentTool ragTool,
                                          ToolContext toolContext,
                                          Map<String, Object> args,
                                          AtomicInteger stepCounter,
                                          AgentEventListener cb) {
-        // 带超时和重试执行 rag_search 工具
-        ToolExecOutcome outcome = executeToolWithTimeoutAndRetry(
-                run, ragTool, toolContext, args, AgentRunState.RETRIEVING, stepCounter, cb);
+        // 推送细粒度“混合检索企业知识库”开始事件
+        cb.onStep(run.getId(), run.getConversationId(), "execute_rag_search", AgentRunState.RETRIEVING,
+                "混合检索企业知识库", "正在通过 PostgreSQL pgvector 语义向量 + BM25 关键词 RRF 融合检索...",
+                "running", "rag_search", null);
+        // 带超时和重试执行 rag_search 工具（失败时也推送 failed 事件）
+        ToolExecOutcome outcome;
+        // 捕获检索异常并推送失败步骤事件
+        try {
+            // 执行带超时重试的知识库检索
+            outcome = executeToolWithTimeoutAndRetry(
+                    run, ragTool, toolContext, args, AgentRunState.RETRIEVING, stepCounter, cb);
+        } catch (Exception ex) {
+            // 通知前端知识库检索失败
+            cb.onStep(run.getId(), run.getConversationId(), "execute_rag_search", AgentRunState.RETRIEVING,
+                    "知识库检索失败", ex.getMessage(), "failed", "rag_search", null);
+            // 异常交回外层处理
+            throw ex;
+        }
         // 从工具输出字典拆出完整切片列表
         List<RetrievedChunkDto> chunks = extractRetrievedChunks(outcome.result().data());
         // 拆出 [1][2] 引用卡片列表
         List<CitationDto> citations = extractCitations(outcome.result().data());
         // 拆出防幻觉证据判定结果
         boolean grounded = Boolean.TRUE.equals(outcome.result().data().get("grounded"));
+        // 拆出最高匹配分值用于展示给用户
+        double topScore = extractDouble(outcome.result().data().get("topScore"));
+        // 推送细粒度“知识库检索完成”事件（带命中条数、最高分和来源文档名）
+        cb.onStep(run.getId(), run.getConversationId(), "execute_rag_search", AgentRunState.RETRIEVING,
+                "知识库检索完成", formatRagStepDetail(chunks, topScore, grounded),
+                "done", "rag_search", outcome.latencyMs());
         // 打包交回上层流程
         return new RagStepResult(chunks, citations, grounded);
     }
@@ -1062,6 +1154,14 @@ public class AgentExecutionService {
         // 状态机切入 SYNTHESIZING 并通知前端
         AgentRunState fromBeforeSynth = transitionAndSave(run, AgentRunState.SYNTHESIZING, "synthesize_answer", cb,
                 "正在基于已授权知识库证据生成带引用回答...");
+        // 推送细粒度“大模型思考并生成回答”开始事件
+        cb.onStep(run.getId(), run.getConversationId(), "synthesize_answer", AgentRunState.SYNTHESIZING,
+                "大模型思考并生成回答",
+                "调用 " + aiModelClient.chatModelName()
+                        + (citations.isEmpty()
+                        ? "（无充分证据，执行防幻觉拒答校验）"
+                        : " 基于 " + citations.size() + " 条授权原文组织带引用答复..."),
+                "running", null, null);
 
         // 读取最近几轮聊天记录让大模型懂上下文，然后组装严谨的防幻觉提示词
         List<AiMessage> history = loadRecentHistory(principal.workspaceId(), conversation.getId(), userMessage);
@@ -1073,34 +1173,46 @@ public class AgentExecutionService {
         AiChatResponse aiResponse;
         // 判断当前到底有没有扎实证据（知识库检索达标，或者有确定性工具结果）
         boolean hasEvidence = grounded || (toolOutputSummary != null && !toolOutputSummary.isBlank());
-        // 零证据时严防幻觉：干脆不调外网大模型瞎发挥，直接吐出标准诚实拒答语！
-        if (!hasEvidence) {
-            // 取用统一的标准拒答话术
-            String refusal = LocalTestAiClient.REFUSAL_MESSAGE;
-            // 流式模式下照样按每 10 字一段推给前端保持丝滑体验
-            if (streaming) {
-                // 分段推送拒答文字
-                for (int i = 0; i < refusal.length(); i += 10) {
-                    // 推送当前文字段
-                    cb.onToken(run.getId(), refusal.substring(i, Math.min(refusal.length(), i + 10)));
+        // 包裹模型调用，确保上游报错时也能推送 failed 步骤事件
+        try {
+            // 零证据时严防幻觉：干脆不调外网大模型瞎发挥，直接吐出标准诚实拒答语！
+            if (!hasEvidence) {
+                // 取用统一的标准拒答话术
+                String refusal = LocalTestAiClient.REFUSAL_MESSAGE;
+                // 流式模式下照样按每 10 字一段推给前端保持丝滑体验
+                if (streaming) {
+                    // 分段推送拒答文字
+                    for (int i = 0; i < refusal.length(); i += 10) {
+                        // 推送当前文字段
+                        cb.onToken(run.getId(), refusal.substring(i, Math.min(refusal.length(), i + 10)));
+                    }
                 }
+                // 构造零 Token 消耗的拒答响应
+                aiResponse = new AiChatResponse(refusal, aiModelClient.providerName(), aiModelClient.chatModelName(),
+                        TokenUsage.zero(), 1L);
+            } else {
+                // 有真凭实据时，正式请 AI 大模型出马（流式或非流式）生成回答，流式同时监听正文和深度思考流
+                AiChatRequest aiReq = new AiChatRequest(promptMessages, true, userMessage);
+                // 根据是否开启流式分别调用带思考回调的 streamChat 或普通 chat
+                aiResponse = streaming
+                        ? aiModelClient.streamChat(
+                                aiReq,
+                                delta -> cb.onToken(run.getId(), delta),
+                                reasoningDelta -> cb.onReasoning(run.getId(), reasoningDelta))
+                        : aiModelClient.chat(aiReq);
+                // 把这次大模型调用的 Token 消耗和预估花费记进账单日志表
+                aiUsageService.recordUsage(
+                        principal.workspaceId(), principal.userId(), run.getId(),
+                        streaming ? "CHAT_STREAM" : "CHAT_ASK",
+                        aiResponse.provider(), aiResponse.model(),
+                        aiResponse.usage(), aiResponse.latencyMs(), true, null);
             }
-            // 构造零 Token 消耗的拒答响应
-            aiResponse = new AiChatResponse(refusal, aiModelClient.providerName(), aiModelClient.chatModelName(),
-                    TokenUsage.zero(), 1L);
-        } else {
-            // 有真凭实据时，正式请 AI 大模型出马（流式或非流式）生成回答
-            AiChatRequest aiReq = new AiChatRequest(promptMessages, true, userMessage);
-            // 根据是否开启流式分别调用 streamChat 或普通 chat
-            aiResponse = streaming
-                    ? aiModelClient.streamChat(aiReq, delta -> cb.onToken(run.getId(), delta))
-                    : aiModelClient.chat(aiReq);
-            // 把这次大模型调用的 Token 消耗和预估花费记进账单日志表
-            aiUsageService.recordUsage(
-                    principal.workspaceId(), principal.userId(), run.getId(),
-                    streaming ? "CHAT_STREAM" : "CHAT_ASK",
-                    aiResponse.provider(), aiResponse.model(),
-                    aiResponse.usage(), aiResponse.latencyMs(), true, null);
+        } catch (Exception ex) {
+            // 模型调用失败时推送 failed 步骤事件，防止前端时间线一直转圈
+            cb.onStep(run.getId(), run.getConversationId(), "synthesize_answer", AgentRunState.SYNTHESIZING,
+                    "回答生成失败", ex.getMessage(), "failed", null, System.currentTimeMillis() - synthStart);
+            // 异常交给外层统一记录 FAILED 状态
+            throw ex;
         }
 
         // 取出最终生成的回答正文
@@ -1109,6 +1221,8 @@ public class AgentExecutionService {
         boolean finalGrounded = hasEvidence && !isFullRefusalAnswer(finalAnswer);
         // 只有最终判定有据可查时才保留引用卡片
         List<CitationDto> finalCitations = finalGrounded ? citations : List.of();
+        // 计算合成阶段耗时毫秒数
+        long synthLatency = System.currentTimeMillis() - synthStart;
 
         // 记一笔“回答合成”步骤轨迹（带供应商、模型和总 Token 数）
         recordTrace(run, stepCounter.incrementAndGet(), fromBeforeSynth, AgentRunState.SYNTHESIZING,
@@ -1116,7 +1230,13 @@ public class AgentExecutionService {
                 Map.of("groundedEvidence", hasEvidence, "citationCount", finalCitations.size(), "streaming", streaming),
                 Map.of("provider", aiResponse.provider(), "model", aiResponse.model(),
                         "totalTokens", aiResponse.usage().totalTokens()),
-                "SUCCEEDED", 0, System.currentTimeMillis() - synthStart, null);
+                "SUCCEEDED", 0, synthLatency, null);
+        // 推送细粒度“回答生成完成”事件（带模型名、Token 消耗与溯源结论）
+        cb.onStep(run.getId(), run.getConversationId(), "synthesize_answer", AgentRunState.SYNTHESIZING,
+                "回答生成完成",
+                "模型 " + aiResponse.model() + " · 消耗 " + aiResponse.usage().totalTokens()
+                        + " tokens · " + (finalGrounded ? "已溯源" : "无依据已拒答"),
+                "done", null, synthLatency);
 
         // 正式切到终点站 COMPLETED！
         AgentRunState fromSynth = transitionAndSave(run, AgentRunState.COMPLETED, "completed", cb, "回答生成完成");
@@ -1583,6 +1703,68 @@ public class AgentExecutionService {
         // 只有在完全没带引用角标、且出现拒答关键词时，才判定为彻底拒答
         return !hasInlineCitations
                 && (trimmed.contains("无法确认该问题") || trimmed.contains("根据现有企业知识库资料，无法确认"));
+    }
+
+    // 把知识库检索命中结果整理成一句话摘要（含命中条数、最高分以及最多 2 个来源文档标题）
+    private String formatRagStepDetail(List<RetrievedChunkDto> chunks, double topScore, boolean grounded) {
+        // 如果没命中切片或未通过防幻觉可信门槛，直接用清晰中文说明未命中高相关证据
+        if (!grounded || chunks == null || chunks.isEmpty()) {
+            // 返回无高相关证据提示
+            return "未命中符合权限的高相关证据切片";
+        }
+        // 收集去重后的来源文档标题，最多展示前 2 篇保持界面安静好读
+        LinkedHashSet<String> docTitles = new LinkedHashSet<>();
+        // 遍历所有命中的知识切片提取文档标题
+        for (RetrievedChunkDto c : chunks) {
+            // 优先取文档标题，其次取文件名
+            String label = (c.documentTitle() != null && !c.documentTitle().isBlank()) ? c.documentTitle() : c.fileName();
+            // 非空时加入去重集合
+            if (label != null && !label.isBlank()) {
+                // 收录当前来源标题
+                docTitles.add(label.trim());
+            }
+        }
+        // 拼出“《文档1》《文档2》等”格式的来源短语
+        StringBuilder sources = new StringBuilder();
+        // 计数器控制最多展示 2 篇标题
+        int shown = 0;
+        // 逐篇拼接书名号
+        for (String title : docTitles) {
+            // 凑够 2 篇就停止，并在后面补个“等”字
+            if (shown >= 2) {
+                // 标明还有更多来源文档
+                sources.append("等");
+                // 结束拼接
+                break;
+            }
+            // 给标题套上中文书名号
+            sources.append("《").append(title).append("》");
+            // 已展示数量加 1
+            shown++;
+        }
+        // 按两位小数格式化最高分并拼出完整可读摘要
+        String base = String.format(Locale.ROOT, "命中 %d 条切片（最高分 %.2f）", chunks.size(), topScore);
+        // 有来源标题时附上来源列表
+        return sources.isEmpty() ? base : base + "，来源：" + sources;
+    }
+
+    // 把多行工具输出压成简洁的单行步骤说明，避免把思考时间线撑得太高
+    private String compactStepSummary(String text, int maxLen) {
+        // 空文本兜底返回通用完成描述
+        if (text == null || text.isBlank()) {
+            // 返回默认说明
+            return "工具已完成计算并返回结构化结果";
+        }
+        // 折叠换行与多余空格并清理首尾空白
+        String oneLine = text.replaceAll("\\s+", " ").trim();
+        // 超出长度上限就温柔截断并加省略号
+        return oneLine.length() <= maxLen ? oneLine : oneLine.substring(0, maxLen) + "...";
+    }
+
+    // 安全把工具输出字典里的数字字段转成 double（非数字兜底返回 0.0）
+    private double extractDouble(Object raw) {
+        // 是数字类型就转 double，否则返回 0.0
+        return raw instanceof Number n ? n.doubleValue() : 0.0;
     }
 
     // 安静休眠几毫秒的小助手，供工具重试退避间隔使用

@@ -374,7 +374,7 @@ class AgentEngineeringWorkflowTest {
         assertThat(objectMapper.readTree(resumedRag.getResponse().getContentAsString()).get("answer").asText())
                 .contains("650");
 
-        // 7. Real SSE Streaming endpoint emits status, citations, token, done AND anti-buffering proxy headers
+        // 7. Real SSE Streaming endpoint emits granular event:step (running + done), status, citations, token, done AND anti-buffering proxy headers
         MvcResult asyncStart = mockMvc.perform(post("/api/v1/chat/stream")
                         .header("Authorization", "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -390,7 +390,57 @@ class AgentEngineeringWorkflowTest {
                 .andExpect(header().string("X-Accel-Buffering", "no"))
                 .andReturn();
         String sseBody = sseResult.getResponse().getContentAsString();
-        assertThat(sseBody).contains("event:status", "event:citations", "event:token", "event:done", "650");
+        assertThat(sseBody).contains("event:step", "event:status", "event:citations", "event:token", "event:done", "650");
+
+        // Parse every event:step frame and verify running -> done lifecycle, Chinese titles, details, and durationMs
+        List<JsonNode> stepFrames = new java.util.ArrayList<>();
+        String[] blocks = sseBody.split("\\r?\\n\\r?\\n");
+        for (String block : blocks) {
+            if (block.contains("event:step")) {
+                for (String line : block.split("\\r?\\n")) {
+                    if (line.startsWith("data:")) {
+                        stepFrames.add(objectMapper.readTree(line.substring(5).trim()));
+                    }
+                }
+            }
+        }
+        assertThat(stepFrames).isNotEmpty();
+        assertThat(stepFrames.get(0).path("stepId").asText()).isEqualTo("plan_execution");
+        assertThat(stepFrames.get(0).path("status").asText()).isEqualTo("running");
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("plan_execution");
+            assertThat(n.path("status").asText()).isEqualTo("running");
+            assertThat(n.path("title").asText()).isEqualTo("理解问题并规划步骤");
+        });
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("plan_execution");
+            assertThat(n.path("status").asText()).isEqualTo("done");
+            assertThat(n.path("toolName").asText()).isEqualTo("rag_search");
+            assertThat(n.path("durationMs").isNumber()).isTrue();
+        });
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("validate_tool_arguments");
+            assertThat(n.path("status").asText()).isEqualTo("done");
+            assertThat(n.path("title").asText()).isEqualTo("工具参数安检通过");
+        });
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("execute_rag_search");
+            assertThat(n.path("status").asText()).isEqualTo("running");
+            assertThat(n.path("title").asText()).isEqualTo("混合检索企业知识库");
+        });
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("execute_rag_search");
+            assertThat(n.path("status").asText()).isEqualTo("done");
+            assertThat(n.path("detail").asText()).contains("命中", "条切片", "最高分");
+            assertThat(n.path("durationMs").isNumber()).isTrue();
+        });
+        assertThat(stepFrames).anySatisfy(n -> {
+            assertThat(n.path("stepId").asText()).isEqualTo("synthesize_answer");
+            assertThat(n.path("status").asText()).isEqualTo("done");
+            assertThat(n.path("title").asText()).isEqualTo("回答生成完成");
+            assertThat(n.path("detail").asText()).contains("tokens", "已溯源");
+            assertThat(n.path("durationMs").isNumber()).isTrue();
+        });
     }
 
     private String registerWorkspace(String name, String email) throws Exception {

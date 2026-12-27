@@ -77,4 +77,13 @@ public class CompositeAiModelClient implements AiModelClient {
         // 调用聊天客户端流式输出答案
         return chatClient.streamChat(request, tokenConsumer);
     }
+
+    // 收到带推理思考流的聊天任务时，把正文回调和思考回调一并交给聊天客户端
+    @Override
+    public AiChatResponse streamChat(AiChatRequest request,
+                                     Consumer<String> tokenConsumer,
+                                     Consumer<String> reasoningConsumer) {
+        // 委托聊天客户端同时流式输出回答正文和思考过程
+        return chatClient.streamChat(request, tokenConsumer, reasoningConsumer);
+    }
 }

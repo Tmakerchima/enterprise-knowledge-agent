@@ -1,9 +1,14 @@
 package com.enterprise.knowledge;
 
+import com.enterprise.knowledge.document.DocumentIngestionService;
 import com.enterprise.knowledge.document.parser.DocxDocumentParser;
 import com.enterprise.knowledge.document.parser.MarkdownTextDocumentParser;
 import com.enterprise.knowledge.document.parser.ParserModels.ParsedDocument;
 import com.enterprise.knowledge.document.parser.PdfDocumentParser;
+import com.enterprise.knowledge.domain.entity.Document;
+import com.enterprise.knowledge.repository.DocumentChunkRepository;
+import com.enterprise.knowledge.repository.DocumentRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -22,9 +27,12 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Map;
 import java.util.UUID;
 
@@ -51,6 +59,15 @@ class DocumentPipelineAndRbacTest {
 
     @Autowired
     private MarkdownTextDocumentParser markdownParser;
+
+    @Autowired
+    private DocumentRepository documentRepository;
+
+    @Autowired
+    private DocumentChunkRepository chunkRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @Test
     void parsersExtractPdfPageNumbersDocxTablesAndMarkdownSections() throws Exception {
@@ -181,6 +198,88 @@ class DocumentPipelineAndRbacTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/v1/documents/" + adminOnlyId).header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void retrySucceedsViaChunkAndDemoFallbacksWhenUploadDiskFileIsDeleted() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String adminToken = registerWorkspace("Retry Fallback Corp " + suffix, "admin-" + suffix + "@retry.test");
+
+        // 1. Custom uploaded doc: delete physical disk file, keep DB chunks -> retry rebuilds cleanly from DB chunks
+        String customId = uploadAndWaitReady(
+                adminToken,
+                "ephemeral-custom-" + suffix + ".md",
+                "# 福利测试规范\n## 下午茶福利\n每周三下午 15:30 供应免费下午茶，每人预算 35 元。",
+                "ALL_EMPLOYEES",
+                "HR",
+                null
+        );
+        Document customDoc = documentRepository.findById(UUID.fromString(customId)).orElseThrow();
+        Files.deleteIfExists(Paths.get(customDoc.getStoragePath()));
+        assertThat(Files.exists(Paths.get(customDoc.getStoragePath()))).isFalse();
+
+        mockMvc.perform(post("/api/v1/documents/" + customId + "/retry").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isAccepted());
+        waitUntilReady(adminToken, customId);
+
+        MvcResult chunksAfterChunkFallback = mockMvc.perform(get("/api/v1/documents/" + customId + "/chunks")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode rebuiltChunks = objectMapper.readTree(chunksAfterChunkFallback.getResponse().getContentAsString());
+        assertThat(rebuiltChunks.size()).isGreaterThanOrEqualTo(1);
+        assertThat(rebuiltChunks.get(0).path("content").asText())
+                .contains("35 元")
+                .doesNotContain("【下午茶福利】\n【下午茶福利】");
+
+        // 2. Built-in demo filename: delete BOTH physical upload file AND existing DB chunks -> retry heals from ../demo-docs!
+        String demoId = uploadAndWaitReady(
+                adminToken,
+                "04-product-aftersales-policy.md",
+                "# 临时占位正文\n临时内容将被内置示范文档恢复。",
+                "ALL_EMPLOYEES",
+                "SUPPORT",
+                null
+        );
+        Document demoDoc = documentRepository.findById(UUID.fromString(demoId)).orElseThrow();
+        Files.deleteIfExists(Paths.get(demoDoc.getStoragePath()));
+        transactionTemplate.executeWithoutResult(tx ->
+                chunkRepository.deleteByWorkspaceIdAndDocumentId(demoDoc.getWorkspaceId(), demoDoc.getId()));
+
+        mockMvc.perform(post("/api/v1/documents/" + demoId + "/retry").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isAccepted());
+        waitUntilReady(adminToken, demoId);
+
+        MvcResult demoChunksRes = mockMvc.perform(get("/api/v1/documents/" + demoId + "/chunks")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(demoChunksRes.getResponse().getContentAsString()).contains("SLA");
+
+        // 3. Non-demo doc with BOTH physical upload file AND DB chunks missing -> friendly Chinese error (no raw disk path!)
+        transactionTemplate.executeWithoutResult(tx ->
+                chunkRepository.deleteByWorkspaceIdAndDocumentId(customDoc.getWorkspaceId(), customDoc.getId()));
+
+        mockMvc.perform(post("/api/v1/documents/" + customId + "/retry").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isAccepted());
+
+        String finalStatus = null;
+        String finalError = null;
+        for (int i = 0; i < 40; i++) {
+            MvcResult poll = mockMvc.perform(get("/api/v1/documents/" + customId).header("Authorization", "Bearer " + adminToken))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            JsonNode docNode = objectMapper.readTree(poll.getResponse().getContentAsString());
+            finalStatus = docNode.path("status").asText();
+            finalError = docNode.path("errorMessage").asText();
+            if ("FAILED".equals(finalStatus)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertThat(finalStatus).isEqualTo("FAILED");
+        assertThat(finalError).isEqualTo(DocumentIngestionService.EPHEMERAL_DISK_MISSING_MESSAGE);
+        assertThat(finalError).doesNotContain("/app/uploads", "\\uploads\\");
     }
 
     private String registerWorkspace(String name, String email) throws Exception {

@@ -129,6 +129,53 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
+    void streamChatForwardsReasoningContentWithoutPollutingFinalAnswer() {
+        server.createContext("/reasoning/chat/completions", exchange -> {
+            String sse = """
+                    data: {"choices":[{"delta":{"reasoning_content":"先核对差旅政策"}}]}
+
+                    data: {"choices":[{"delta":{"reasoning_content":"中的一线城市住宿上限"}}]}
+
+                    data: {"choices":[{"delta":{"content":"一线城市"}}]}
+
+                    data: {"choices":[{"delta":{"content":"住宿标准为650元/晚 [1]"}}]}
+
+                    data: {"choices":[],"usage":{"prompt_tokens":80,"completion_tokens":30,"total_tokens":110}}
+
+                    data: [DONE]
+                    """;
+            byte[] bytes = sse.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        AppProperties.Ai cfg = new AppProperties.Ai();
+        cfg.setApiKey("sk-test-valid-key");
+        cfg.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/reasoning");
+        cfg.setChatModel("deepseek-reasoner");
+        cfg.setTimeoutSeconds(3);
+        cfg.setMaxRetries(0);
+        OpenAiCompatibleAiClient client = new OpenAiCompatibleAiClient(cfg, objectMapper, usageService);
+
+        List<String> tokens = new ArrayList<>();
+        List<String> reasoning = new ArrayList<>();
+        AiChatResponse response = client.streamChat(
+                new AiChatRequest(List.of(new AiMessage("user", "一线城市住宿上限？")), true, "一线城市住宿上限？"),
+                tokens::add,
+                reasoning::add
+        );
+
+        assertThat(reasoning).containsExactly("先核对差旅政策", "中的一线城市住宿上限");
+        assertThat(tokens).containsExactly("一线城市", "住宿标准为650元/晚 [1]");
+        assertThat(response.content()).isEqualTo("一线城市住宿标准为650元/晚 [1]");
+        assertThat(response.content()).doesNotContain("先核对差旅政策");
+        assertThat(response.usage().totalTokens()).isEqualTo(110);
+    }
+
+    @Test
     void retriesOnTransient500And429AndFailsCleanlyOnTimeout() {
         AtomicInteger callCount = new AtomicInteger(0);
         server.createContext("/v1/chat/completions", exchange -> {

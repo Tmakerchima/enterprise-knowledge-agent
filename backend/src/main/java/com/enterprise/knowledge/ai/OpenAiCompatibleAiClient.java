@@ -225,6 +225,15 @@ public class OpenAiCompatibleAiClient implements AiModelClient {
     // 调用云端 /chat/completions 流式接口，一边收字一边通过回调推送给前端
     @Override
     public AiChatResponse streamChat(AiChatRequest request, Consumer<String> tokenConsumer) {
+        // 委托给支持推理思考回调的重载版本（此处不接收思考流）
+        return streamChat(request, tokenConsumer, null);
+    }
+
+    // 调用云端 /chat/completions 流式接口，同时实时转发回答正文（tokenConsumer）和推理思考过程（reasoningConsumer）
+    @Override
+    public AiChatResponse streamChat(AiChatRequest request,
+                                     Consumer<String> tokenConsumer,
+                                     Consumer<String> reasoningConsumer) {
         // 确认 API 密钥已经配好
         ensureConfigured();
         // 记下开始时间
@@ -251,10 +260,10 @@ public class OpenAiCompatibleAiClient implements AiModelClient {
                 HttpResponse<InputStream> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
                 // 读取 HTTP 状态码
                 int status = response.statusCode();
-                // 2xx 表示连接成功，立刻开始逐行读出流式文字
+                // 2xx 表示连接成功，立刻开始逐行读出流式文字和推理思考碎片
                 if (status >= 200 && status < 300) {
                     // 消费 SSE 数据流并汇总返回最终完整结果
-                    return consumeSseStream(response.body(), request, tokenConsumer, start);
+                    return consumeSseStream(response.body(), request, tokenConsumer, reasoningConsumer, start);
                 }
                 // 非 2xx 时把错误响应体读出来方便排错
                 String errBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
@@ -308,12 +317,13 @@ public class OpenAiCompatibleAiClient implements AiModelClient {
         throw DomainExceptions.aiUpstream("AI_PROVIDER_ERROR", "AI provider stream failed after retries", lastException);
     }
 
-    // 逐行读取服务器推送的 SSE（data: ...）流，实时把每个新吐出来的字喂给回调函数
+    // 逐行读取服务器推送的 SSE（data: ...）流，实时把思考碎片和正文碎片分别喂给各自回调函数
     private AiChatResponse consumeSseStream(InputStream inputStream,
                                             AiChatRequest request,
                                             Consumer<String> tokenConsumer,
+                                            Consumer<String> reasoningConsumer,
                                             long start) throws IOException {
-        // 用缓冲区把流式吐出的所有碎片拼成最终完整答案
+        // 用缓冲区把流式吐出的所有正文碎片拼成最终完整答案（绝不混入思考草稿）
         StringBuilder fullContent = new StringBuilder();
         // 先用 -1 标记“云端尚未汇报 Token 数”
         int promptTokens = -1;
@@ -340,8 +350,22 @@ public class OpenAiCompatibleAiClient implements AiModelClient {
                 }
                 // 解析这一帧 SSE 里的 JSON 数据
                 JsonNode node = objectMapper.readTree(data);
-                // 取出增量吐字字段 choices[0].delta.content
-                JsonNode delta = node.path("choices").path(0).path("delta").path("content");
+                // 取出这一帧里的增量对象 choices[0].delta
+                JsonNode deltaObj = node.path("choices").path(0).path("delta");
+                // 先检查有没有推理模型的思考草稿字段 reasoning_content（例如 DeepSeek 推理流）
+                JsonNode reasoningNode = deltaObj.path("reasoning_content");
+                // 只要思考字段非空就单独推给 reasoningConsumer，绝不拼进最终正文 fullContent
+                if (!reasoningNode.isMissingNode() && !reasoningNode.isNull()) {
+                    // 取出这一小段思考文字
+                    String reasoningDelta = reasoningNode.asText("");
+                    // 非空且调用方监听了思考流时立刻推送
+                    if (!reasoningDelta.isEmpty() && reasoningConsumer != null) {
+                        // 实时推送模型推理思考碎片
+                        reasoningConsumer.accept(reasoningDelta);
+                    }
+                }
+                // 再取出正式回答的增量吐字字段 delta.content
+                JsonNode delta = deltaObj.path("content");
                 // 确认这一帧确实带有新的文字碎片
                 if (!delta.isMissingNode() && !delta.isNull()) {
                     // 取出这一小段增量文字

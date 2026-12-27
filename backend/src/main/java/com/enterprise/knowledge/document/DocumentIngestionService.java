@@ -1,15 +1,17 @@
 // 声明这个文件属于文档解析与入库流水线模块
 package com.enterprise.knowledge.document;
 
-// 引入 AI 向量化客户端、费用统计、切块器、解析路由器、实体、向量库和异步事务工具
+// 引入 AI 向量化客户端、费用统计、系统配置、切块器、解析路由器、实体、向量库和异步事务工具
 import com.enterprise.knowledge.ai.AiModelClient;
 import com.enterprise.knowledge.ai.AiUsageService;
 import com.enterprise.knowledge.ai.dto.AiDtos.AiEmbeddingResponse;
 import com.enterprise.knowledge.common.util.JsonUtils;
+import com.enterprise.knowledge.config.AppProperties;
 import com.enterprise.knowledge.document.chunker.SemanticTextChunker;
 import com.enterprise.knowledge.document.chunker.SemanticTextChunker.TextChunk;
 import com.enterprise.knowledge.document.parser.DocumentParserRouter;
 import com.enterprise.knowledge.document.parser.ParserModels.ParsedDocument;
+import com.enterprise.knowledge.document.parser.ParserModels.ParsedSection;
 import com.enterprise.knowledge.domain.entity.Document;
 import com.enterprise.knowledge.domain.entity.DocumentChunk;
 import com.enterprise.knowledge.domain.enums.DocumentStatus;
@@ -22,6 +24,10 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
 
 // 文档加工流水线车间：把上传的生文件依次“拆字 -> 切块 -> 变向量 -> 存进知识库”
@@ -30,6 +36,9 @@ public class DocumentIngestionService {
 
     // 车间运行日志记录本
     private static final Logger log = LoggerFactory.getLogger(DocumentIngestionService.class);
+    // 当云端临时磁盘重启且数据库也没有存量切片时，返回给用户的友好中文提示（绝不暴露服务器内部路径）
+    public static final String EPHEMERAL_DISK_MISSING_MESSAGE =
+            "云端容器重启后临时原文件已释放，请重新上传该文档以重建索引";
 
     // 文档主表数据库仓库
     private final DocumentRepository documentRepository;
@@ -51,6 +60,8 @@ public class DocumentIngestionService {
     private final JsonUtils jsonUtils;
     // 数据库事务管家，保证最后整批写入原子完成
     private final TransactionTemplate transactionTemplate;
+    // 系统配置面板，用来找到内置演示文档目录作为兜底救援源
+    private final AppProperties appProperties;
 
     // 构造方法：把整条加工流水线上的所有机器装配好
     public DocumentIngestionService(DocumentRepository documentRepository,
@@ -62,7 +73,8 @@ public class DocumentIngestionService {
                                     AiUsageService aiUsageService,
                                     VectorStore vectorStore,
                                     JsonUtils jsonUtils,
-                                    TransactionTemplate transactionTemplate) {
+                                    TransactionTemplate transactionTemplate,
+                                    AppProperties appProperties) {
         // 保存文档仓库
         this.documentRepository = documentRepository;
         // 保存切片仓库
@@ -83,6 +95,8 @@ public class DocumentIngestionService {
         this.jsonUtils = jsonUtils;
         // 保存事务模板
         this.transactionTemplate = transactionTemplate;
+        // 保存系统配置
+        this.appProperties = appProperties;
     }
 
     // 放到后台“doc-ingest-”小工人线程池里悄悄加工文档，不卡住用户上传页面
@@ -111,10 +125,8 @@ public class DocumentIngestionService {
             // 1. PARSING
             // 第一步：把状态亮成“正在解析文字”
             updateStatus(doc, DocumentStatus.PARSING, null);
-            // 从硬盘把上传的原始文件字节读出来
-            byte[] fileBytes = storageService.load(doc.getStoragePath());
-            // 交给对应格式的解析器把里面的纯文字、页码和章节抽出来
-            ParsedDocument parsed = parserRouter.parse(doc.getFileExtension(), fileBytes, doc.getFileName());
+            // 优先从上传原文件解析；若云端容器重启清掉了临时原文件，则依次尝试内置 demo-docs 与数据库已有切片兜底重建
+            ParsedDocument parsed = resolveParsedDocument(doc, workspaceId, documentId);
             // 如果整份文件抽不出任何可读文字（比如纯扫描图片），就报错提醒
             if (parsed.sections().isEmpty()) {
                 // 抛出无可提取文字的错误
@@ -258,6 +270,130 @@ public class DocumentIngestionService {
             // 把文档状态标为 FAILED，并截断过长的错误信息存进数据库给前端看
             updateStatus(doc, DocumentStatus.FAILED, truncate(ex.getMessage(), 1000));
         }
+    }
+
+    // 三级解析兜底器：原上传文件 -> 内置演示文档目录 -> 数据库已有切片，全部缺失才给友好中文提示
+    private ParsedDocument resolveParsedDocument(Document doc, UUID workspaceId, UUID documentId) throws IOException {
+        // 路线 1：最常规的情况，上传时的原始文件还稳稳躺在本地硬盘里
+        if (storageService.exists(doc.getStoragePath())) {
+            // 读取原始文件字节并交给对应格式的解析器
+            byte[] fileBytes = storageService.load(doc.getStoragePath());
+            // 解析并返回结构化文档
+            return parserRouter.parse(doc.getFileExtension(), fileBytes, doc.getFileName());
+        }
+
+        // 路线 2（云端临时盘兜底 A）：去内置 demo-docs 文件夹找同名示范文档顶上
+        Path demoFallback = findBuiltInDemoFile(doc.getFileName());
+        // 如果找到了同名内置示范文件，直接从示范文件重新解析
+        if (demoFallback != null) {
+            // 记录已通过内置演示文档救回重试任务
+            log.info("Original upload '{}' missing on ephemeral disk; falling back to built-in demo file {}",
+                    doc.getStoragePath(), demoFallback);
+            // 读取内置示范文件字节
+            byte[] demoBytes = Files.readAllBytes(demoFallback);
+            // 正常解析成结构化章节并返回
+            return parserRouter.parse(doc.getFileExtension(), demoBytes, doc.getFileName());
+        }
+
+        // 路线 3（云端临时盘兜底 B）：查 PostgreSQL 里之前存好的历史切片，把它们还原成干净段落重建向量索引
+        List<DocumentChunk> existingChunks = chunkRepository
+                .findByWorkspaceIdAndDocumentIdOrderByChunkIndexAsc(workspaceId, documentId);
+        // 只要数据库里还有这份文档的切片，就能无损重建向量，不用让用户重新上传
+        if (!existingChunks.isEmpty()) {
+            // 记录已通过数据库存量切片救回重试任务
+            log.info("Original upload '{}' missing on ephemeral disk; rebuilding '{}' from {} existing DB chunks",
+                    doc.getStoragePath(), doc.getFileName(), existingChunks.size());
+            // 把数据库里的旧切片还原成干净的 ParsedDocument
+            return rebuildParsedDocumentFromChunks(doc, existingChunks);
+        }
+
+        // 两条兜底路线全都没着落时，抛出友好中文错误（绝不把服务器内部路径 /app/uploads/... 露给用户）
+        throw new IllegalStateException(EPHEMERAL_DISK_MISSING_MESSAGE);
+    }
+
+    // 去几个常见示范文档目录里按安全文件名寻找同名内置文件（防路径穿越攻击）
+    private Path findBuiltInDemoFile(String fileName) {
+        // 文件名为空直接返回找不到
+        if (fileName == null || fileName.isBlank()) {
+            // 返回 null
+            return null;
+        }
+        // 只保留纯文件名部分，彻底杜绝 "../" 这类越界花招
+        String safeFileName = Paths.get(fileName).getFileName().toString();
+        // 如果清洗后的文件名和原名不一致说明含路径分隔符，拒绝查找
+        if (!safeFileName.equals(fileName.trim())) {
+            // 返回 null 保安全
+            return null;
+        }
+        // 读取配置里的示范文档路径，默认 ../demo-docs
+        String configuredDir = appProperties.getDemo() != null ? appProperties.getDemo().getDocsDir() : "../demo-docs";
+        // 依次检查本地和 Docker 容器中可能存放 demo-docs 的四个标准位置
+        List<Path> candidateDirs = List.of(
+                Paths.get(configuredDir == null || configuredDir.isBlank() ? "../demo-docs" : configuredDir),
+                Paths.get("./demo-docs"),
+                Paths.get("../demo-docs"),
+                Paths.get("/app/demo-docs")
+        );
+        // 逐个目录查找同名常规文件
+        for (Path dir : candidateDirs) {
+            // 整理目录为规范绝对路径
+            Path normDir = dir.toAbsolutePath().normalize();
+            // 目录不存在就直接看下一个
+            if (!Files.isDirectory(normDir)) {
+                // 跳过不存在的目录
+                continue;
+            }
+            // 拼出目标示范文件路径并做越界校验
+            Path candidate = normDir.resolve(safeFileName).normalize();
+            // 确保文件确实落在示范目录内部并且是可读的常规文件
+            if (candidate.startsWith(normDir) && Files.isRegularFile(candidate)) {
+                // 找到啦！立刻返回该示范文件路径
+                return candidate;
+            }
+        }
+        // 没找到同名内置示范文件
+        return null;
+    }
+
+    // 把数据库里存着的旧切片剥掉重复章节帽子后，还原成干干净净的 ParsedDocument 重新走切块和向量化
+    private ParsedDocument rebuildParsedDocumentFromChunks(Document doc, List<DocumentChunk> chunks) {
+        // 准备装还原出来的结构化段落列表
+        List<ParsedSection> sections = new ArrayList<>(chunks.size());
+        // 计算最大页码（至少保底为 1 或原文档页数）
+        int maxPage = Math.max(1, doc.getPageCount());
+        // 逐条切片还原成段落
+        for (DocumentChunk chunk : chunks) {
+            // 读取切片所属章节名（空值转空串）
+            String sectionTitle = chunk.getSectionTitle() == null ? "" : chunk.getSectionTitle().trim();
+            // 读取切片正文并清理两头空白
+            String body = chunk.getContent() == null ? "" : chunk.getContent().trim();
+            // 跳过空切片
+            if (body.isEmpty()) {
+                // 看下一块
+                continue;
+            }
+            // 剥掉上次切块器自动加上的“【章节标题】\n”帽子，避免再次切块时戴上两顶帽子
+            if (!sectionTitle.isBlank()) {
+                // 拼出上次切块器加上的章节头前缀
+                String headerPrefix = "【" + sectionTitle + "】";
+                // 如果正文开头正是这顶章节帽，就温柔摘掉它
+                if (body.startsWith(headerPrefix)) {
+                    // 截掉章节帽并去掉紧随其后的换行空白
+                    body = body.substring(headerPrefix.length()).stripLeading();
+                }
+            }
+            // 摘完帽子如果还剩有效文字，就加入还原段落表
+            if (!body.isEmpty()) {
+                // 保证页码至少是 1
+                int page = Math.max(1, chunk.getPageNumber());
+                // 更新记录的最大页码
+                maxPage = Math.max(maxPage, page);
+                // 封装成标准 ParsedSection
+                sections.add(new ParsedSection(page, sectionTitle, chunk.getParagraphIndex(), body));
+            }
+        }
+        // 打包成完整的 ParsedDocument 返回给后续切块和算向量流程
+        return new ParsedDocument(maxPage, sections);
     }
 
     // 独立小事务：随时向数据库更新文档当前跑到哪个加工环节了

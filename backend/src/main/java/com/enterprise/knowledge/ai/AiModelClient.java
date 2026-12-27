@@ -35,4 +35,12 @@ public interface AiModelClient {
 
     // 像打字机一样边生成边吐字，每吐一段就交给 tokenConsumer 推送给前端
     AiChatResponse streamChat(AiChatRequest request, Consumer<String> tokenConsumer);
+
+    // 升级版流式打字接口：除了推送正文碎片外，还能同步推送大模型的推理思考碎片（如 DeepSeek reasoning_content）
+    default AiChatResponse streamChat(AiChatRequest request,
+                                      Consumer<String> tokenConsumer,
+                                      Consumer<String> reasoningConsumer) {
+        // 默认直接转调普通流式接口，不支持思考流的客户端自然忽略 reasoningConsumer
+        return streamChat(request, tokenConsumer);
+    }
 }

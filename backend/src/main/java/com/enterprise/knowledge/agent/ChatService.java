@@ -208,7 +208,7 @@ public class ChatService {
         return response;
     }
 
-    // SSE 实时流式问答入口：立刻返回一条长连接管道，后台线程一边执行智能体一边推状态/引用/打字机文字
+    // SSE 实时流式问答入口：立刻返回一条长连接管道，后台线程秒发首帧并实时推送思考步骤、推理流、引用和打字机文字
     public SseEmitter stream(UserPrincipal principal, ChatAskRequest request, String headerIdempotencyKey) {
         // 建流之前先做租户范围安检，越权直接 403 拒绝开流
         accessControl.resolveTargetWorkspaceScope(principal, request.workspaceId());
@@ -220,18 +220,41 @@ public class ChatService {
                 ? headerIdempotencyKey.trim()
                 : request.idempotencyKey();
 
-        // 先准备好对话并把用户提问存进数据库
-        Conversation conversation = resolveOrCreateConversation(principal, request.conversationId(), request.message());
-        // 落库保存用户消息
-        saveUserMessage(principal.workspaceId(), conversation, request.message());
-
-        // 把耗时推理任务丢到专门的异步线程池里跑，避免堵住 Web 接收线程
+        // 把建会话、存消息和耗时推理全部丢到异步线程池，首行立刻发首包防代理缓冲
         streamExecutor.execute(() -> {
             // 捕获所有业务或系统异常并转成前端能看懂的 error SSE 事件
             try {
-                // 打造一个事件监听器，把智能体每一步动态实时翻译成 SSE 事件推向浏览器
+                // 第一毫秒立刻冲出首包 SSE 事件，既防止反向代理缓冲，又让前端准确保留真实的连接/冷启动耗时
+                Map<String, Object> initialPlanPayload = new LinkedHashMap<>();
+                // 此时任务尚未落库，runId 先留空
+                initialPlanPayload.put("runId", null);
+                // 若前端带了已有对话编号就原样回传，否则留空
+                initialPlanPayload.put("conversationId", request.conversationId() != null ? request.conversationId().toString() : null);
+                // 直接预热 plan_execution 步骤，后续规划完成后按同 stepId 原地更新为 done
+                initialPlanPayload.put("stepId", "plan_execution");
+                // 状态进入 PLANNING
+                initialPlanPayload.put("state", AgentRunState.PLANNING.name());
+                // 友好展示给用户的步骤标题
+                initialPlanPayload.put("title", "理解问题并规划步骤");
+                // 说明正在载入对话上下文并分析提问意图
+                initialPlanPayload.put("detail", "分析提问意图、租户权限范围与候选工具...");
+                // 标记规划步骤正在运行中
+                initialPlanPayload.put("status", "running");
+                // 无工具名
+                initialPlanPayload.put("toolName", null);
+                // 尚未结束，耗时留空
+                initialPlanPayload.put("durationMs", null);
+                // 立即推送首帧 step 事件刷新网络缓冲
+                sendEvent(emitter, "step", initialPlanPayload);
+
+                // 先准备好对话并把用户提问安全落库
+                Conversation conversation = resolveOrCreateConversation(principal, request.conversationId(), request.message());
+                // 落库保存用户消息
+                saveUserMessage(principal.workspaceId(), conversation, request.message());
+
+                // 打造一个事件监听器，把智能体每一步细粒度动态实时翻译成 SSE 事件推向浏览器
                 AgentEventListener listener = new AgentEventListener() {
-                    // 状态切换时推送 status 事件（如“正在检索知识库...”）
+                    // 状态切换时推送向后兼容的 status 事件（如“正在检索知识库...”）
                     @Override
                     public void onStatus(UUID runId, UUID conversationId, AgentRunState state, String stepName, String message) {
                         // 发送状态进度事件
@@ -244,6 +267,34 @@ public class ChatService {
                         ));
                     }
 
+                    // 智能体每个思考/执行阶段开始或结束时推送细粒度 step 事件（含标题、详情与毫秒耗时）
+                    @Override
+                    public void onStep(UUID runId, UUID conversationId, String stepId, AgentRunState state,
+                                       String title, String detail, String status, String toolName, Long durationMs) {
+                        // 用 LinkedHashMap 组装支持空值字段的 JSON 字典，避免 Map.of 空指针
+                        Map<String, Object> payload = new LinkedHashMap<>();
+                        // 填入运行任务编号
+                        payload.put("runId", runId != null ? runId.toString() : null);
+                        // 填入所属对话编号
+                        payload.put("conversationId", conversationId != null ? conversationId.toString() : null);
+                        // 填入步骤唯一标识（前端按此原地更新 running -> done）
+                        payload.put("stepId", stepId);
+                        // 填入对应的状态机节点名称
+                        payload.put("state", state != null ? state.name() : null);
+                        // 填入通俗易懂的中文步骤标题
+                        payload.put("title", title);
+                        // 填入当前步骤的具体说明或命中摘要
+                        payload.put("detail", detail);
+                        // 填入步骤状态（running / done / failed）
+                        payload.put("status", status);
+                        // 填入关联工具名（可选）
+                        payload.put("toolName", toolName);
+                        // 填入步骤真实耗时毫秒数（可选）
+                        payload.put("durationMs", durationMs);
+                        // 立即推送细粒度 step 事件给前端时间线卡片
+                        sendEvent(emitter, "step", payload);
+                    }
+
                     // 检索出参考来源后立刻推送 citations 事件，让前端提前点亮引用卡片
                     @Override
                     public void onCitations(UUID runId, boolean grounded, List<CitationDto> citations) {
@@ -252,6 +303,16 @@ public class ChatService {
                                 "runId", runId.toString(),
                                 "grounded", grounded,
                                 "citations", citations
+                        ));
+                    }
+
+                    // 大模型输出深度推理草稿时推送 reasoning 事件，与正式回答正文分离展示
+                    @Override
+                    public void onReasoning(UUID runId, String delta) {
+                        // 推送实时思考碎片事件
+                        sendEvent(emitter, "reasoning", Map.of(
+                                "runId", runId.toString(),
+                                "delta", delta
                         ));
                     }
 

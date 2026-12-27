@@ -54,6 +54,26 @@ public class DocumentStorageService {
         return target.toString();
     }
 
+    // 检查硬盘上指定路径的原始文件是不是还真真切切存在（云端临时磁盘重启后可能已清空）
+    public boolean exists(String storagePath) {
+        // 路径为空时肯定不存在
+        if (storagePath == null || storagePath.isBlank()) {
+            // 返回不存在
+            return false;
+        }
+        // 安全检查路径指向的是否是一个真实的常规文件
+        try {
+            // 标准化路径后判断是否可读常规文件
+            Path path = Paths.get(storagePath).toAbsolutePath().normalize();
+            // 返回文件是否存在
+            return Files.isRegularFile(path);
+        // 遇到非法路径格式时兜底返回 false
+        } catch (Exception e) {
+            // 路径异常按不存在处理
+            return false;
+        }
+    }
+
     // 根据数据库记下的硬盘路径，把文件原始字节重新读回内存
     public byte[] load(String storagePath) throws IOException {
         // 整理路径并转成标准绝对路径
