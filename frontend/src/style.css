@@ -1,150 +1,193 @@
+/* 引入 Tailwind CSS 的基础重置样式 */
 @tailwind base;
+/* 引入 Tailwind CSS 的组件样式层 */
 @tailwind components;
+/* 引入 Tailwind CSS 的工具类样式层 */
 @tailwind utilities;
 
+/* 定义全局颜色变量和页面基础排版 */
 @layer base {
+  /* 浅色模式下的温和护眼中性色板（减少视觉刺激） */
   :root {
-    --surface: #ffffff;
-    --surface-subtle: #f8fafc;
+    /* 页面底色：柔和灰白，比纯白更耐看 */
+    --surface: #fafbfc;
+    /* 次级容器底色：浅雾灰 */
+    --surface-subtle: #f3f5f8;
+    /* 浮层卡片底色：干净纯白 */
     --surface-elevated: #ffffff;
-    --surface-border: #e2e8f0;
+    /* 极细柔和边框色 */
+    --surface-border: #e6eaf0;
   }
 
+  /* 深色模式下的安静低眩光色板 */
   .dark {
-    --surface: #0b0d12;
-    --surface-subtle: #11141c;
-    --surface-elevated: #161a24;
-    --surface-border: #232836;
+    /* 深色页面主底色 */
+    --surface: #0d1017;
+    /* 深色次级底色 */
+    --surface-subtle: #121620;
+    /* 深色卡片底色 */
+    --surface-elevated: #171c28;
+    /* 深色柔和分割线 */
+    --surface-border: #232938;
   }
 
+  /* 开启现代数字与字母排版微调特性 */
   html {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  /* 给整个网页主体套用平静背景色和柔和文字色 */
   body {
-    @apply bg-white text-slate-900 dark:bg-[#0b0d12] dark:text-slate-100;
+    @apply bg-[#fafbfc] text-slate-800 dark:bg-[#0d1017] dark:text-slate-100;
   }
 }
 
+/* 定义可复用的安静极简 UI 组件类 */
 @layer components {
+  /* 主内容卡片：柔和圆角、轻边框、干净白底 */
   .card {
-    @apply rounded-xl border border-slate-200/90 bg-white shadow-card dark:border-slate-800/90 dark:bg-[#11141c];
+    @apply rounded-2xl border border-slate-200/75 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800/80 dark:bg-[#131722];
   }
 
+  /* 次级静音卡片：用于辅助说明或分组容器 */
   .card-muted {
-    @apply rounded-xl border border-slate-200/80 bg-slate-50/80 dark:border-slate-800/80 dark:bg-[#141822];
+    @apply rounded-2xl border border-slate-200/65 bg-slate-50/70 dark:border-slate-800/70 dark:bg-[#151a26];
   }
 
+  /* 主操作按钮：全站统一的单一冷静靛蓝强调色 */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-subtle transition-all hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-subtle transition-colors hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400;
   }
 
+  /* 次要按钮：安静中性白底灰框，不抢主按钮风头 */
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-subtle transition-all hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/30 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700/90 dark:bg-[#161a24] dark:text-slate-200 dark:hover:bg-slate-800;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400/25 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700/80 dark:bg-[#171c28] dark:text-slate-200 dark:hover:bg-slate-800/80;
   }
 
+  /* 透明幽灵按钮：平时隐形，鼠标悬停才轻轻浮现 */
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-100;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sm font-medium text-slate-500 transition-colors hover:bg-slate-100/90 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-45 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100;
   }
 
+  /* 危险操作按钮：克制的柔和玫红提示，用于删除或拒绝 */
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200/90 bg-rose-50/80 px-3 py-1.5 text-sm font-medium text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/60;
   }
 
+  /* 统一输入框：舒适内边距与温和聚焦光环 */
   .input-field {
-    @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700/90 dark:bg-[#161a24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400;
+    @apply w-full rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 transition-colors focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 disabled:cursor-not-allowed disabled:opacity-55 dark:border-slate-700/80 dark:bg-[#171c28] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400;
   }
 
+  /* 小巧柔和的状态标签胶囊 */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset;
+    @apply inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset;
   }
 }
 
-/* Custom sleek scrollbars */
+/* 把浏览器滚动条变细变柔和，不打扰视线 */
 ::-webkit-scrollbar {
+  /* 纵向滚动条宽度 */
   width: 6px;
+  /* 横向滚动条高度 */
   height: 6px;
 }
 
+/* 让滚动条轨道完全透明 */
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+/* 滚动条滑块用半透明圆角浅灰 */
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.28);
   border-radius: 9999px;
 }
 
+/* 鼠标移到滚动条上时稍微加深一点 */
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.55);
+  background: rgba(148, 163, 184, 0.5);
 }
 
-/* Markdown + Highlight.js polish */
+/* AI 回答的 Markdown 舒适阅读排版 */
 .eka-markdown {
-  @apply prose prose-sm prose-slate max-w-none dark:prose-invert;
+  @apply prose prose-sm prose-slate max-w-none leading-7 dark:prose-invert;
 }
 
+/* 段落上下留出呼吸感间距 */
 .eka-markdown p {
-  @apply my-2 leading-relaxed;
+  @apply my-2.5 leading-7;
 }
 
+/* 第一段顶部不留多余空白 */
 .eka-markdown p:first-child {
   @apply mt-0;
 }
 
+/* 最后一段底部不留多余空白 */
 .eka-markdown p:last-child {
   @apply mb-0;
 }
 
+/* 代码块使用安静的深色底和圆角框 */
 .eka-markdown pre {
-  @apply my-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-950 p-3.5 text-xs text-slate-100 dark:border-slate-800 dark:bg-[#090b10];
+  @apply my-3.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-900 p-4 text-xs leading-6 text-slate-100 dark:border-slate-800 dark:bg-[#090c12];
 }
 
+/* 行内小代码片段用浅灰底配柔和靛蓝字 */
 .eka-markdown code:not(pre code) {
-  @apply rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] font-medium text-indigo-700 before:content-none after:content-none dark:bg-slate-800 dark:text-indigo-300;
+  @apply rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] font-medium text-indigo-700 before:content-none after:content-none dark:bg-slate-800 dark:text-indigo-300;
 }
 
+/* Markdown 表格边框干净、易扫视 */
 .eka-markdown table {
-  @apply my-3 w-full border-collapse overflow-hidden rounded-lg border border-slate-200 text-xs dark:border-slate-800;
+  @apply my-3.5 w-full border-collapse overflow-hidden rounded-xl border border-slate-200/80 text-xs dark:border-slate-800;
 }
 
+/* 表头使用柔和浅底加粗文字 */
 .eka-markdown th {
-  @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200;
+  @apply border-b border-slate-200/80 bg-slate-50/90 px-3.5 py-2.5 text-left font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200;
 }
 
+/* 表格内容单元格留足留白 */
 .eka-markdown td {
-  @apply border-b border-slate-100 px-3 py-2 text-slate-700 dark:border-slate-800/70 dark:text-slate-300;
+  @apply border-b border-slate-100 px-3.5 py-2.5 text-slate-700 dark:border-slate-800/70 dark:text-slate-300;
 }
 
+/* 回答正文里可点击的 [1] [2] 原文引用小角标 */
 .eka-citation-chip {
-  @apply mx-0.5 inline-flex h-[18px] min-w-[20px] cursor-pointer items-center justify-center rounded bg-indigo-50 px-1.5 align-baseline font-mono text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-500/30 transition-all hover:bg-indigo-600 hover:text-white dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/30 dark:hover:bg-indigo-500 dark:hover:text-white;
+  @apply mx-0.5 inline-flex h-[18px] min-w-[20px] cursor-pointer items-center justify-center rounded-md bg-indigo-50 px-1.5 align-baseline font-mono text-[11px] font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-500/25 transition-colors hover:bg-indigo-600 hover:text-white dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/25 dark:hover:bg-indigo-500 dark:hover:text-white;
 }
 
-/* Highlight.js minimal GitHub-inspired dark palette inside dark code blocks */
+/* 代码高亮：注释文字用柔和灰斜体 */
 .hljs-comment,
 .hljs-quote {
   color: #8b949e;
   font-style: italic;
 }
 
+/* 代码高亮：关键字用暖珊瑚红 */
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-subst {
   color: #ff7b72;
 }
 
+/* 代码高亮：字符串用清透浅蓝 */
 .hljs-string,
 .hljs-doctag,
 .hljs-regexp {
   color: #a5d6ff;
 }
 
+/* 代码高亮：函数名与标题用柔紫 */
 .hljs-title,
 .hljs-section,
 .hljs-selector-id {
   color: #d2a8ff;
 }
 
+/* 代码高亮：数字和变量用天空蓝 */
 .hljs-number,
 .hljs-literal,
 .hljs-variable,
@@ -153,6 +196,7 @@
   color: #79c0ff;
 }
 
+/* 代码高亮：类型和内置对象用浅橙 */
 .hljs-type,
 .hljs-built_in,
 .hljs-builtin-name {

@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useChatStore } from '@/stores/chat'
 import ChatView from '@/views/ChatView.vue'
 import DashboardView from '@/views/DashboardView.vue'
+import DocumentsView from '@/views/DocumentsView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import AuthView from '@/views/AuthView.vue'
 import {
@@ -93,7 +94,7 @@ async function makeRouter(initialPath: string) {
       { path: '/auth', component: AuthView },
       { path: '/dashboard', component: DashboardView },
       { path: '/chat/:conversationId?', component: ChatView },
-      { path: '/documents', component: { template: '<div />' } },
+      { path: '/documents', component: DocumentsView },
       { path: '/knowledge', component: { template: '<div />' } },
       { path: '/history', component: { template: '<div />' } },
       { path: '/settings', component: SettingsView }
@@ -344,5 +345,44 @@ describe('GLOBAL_ADMIN & strict multi-tenant UI isolation', () => {
     expect(wrapper.find('[data-testid="demo-account-admin"]').exists()).toBe(true)
 
     wrapper.unmount()
+  })
+
+  it('ADHD calm progressive disclosure: ChatView collapses right drawer & options by default; DocumentsView collapses upload zone behind modal button', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const auth = useAuthStore()
+    auth.persistSession('jwt-global', globalAdminUser, sampleWorkspaces[0])
+
+    vi.spyOn(conversationsApi, 'list').mockResolvedValue([])
+    vi.spyOn(workspaceApi, 'listWorkspaces').mockResolvedValue(sampleWorkspaces)
+    vi.spyOn(documentsApi, 'list').mockResolvedValue([])
+
+    // 1. ChatView defaults right drawer & retrieval options bar to collapsed
+    const chatRouter = await makeRouter('/chat')
+    const chatWrapper = mount(ChatView, { global: { plugins: [pinia, chatRouter] } })
+    await flushPromises()
+    const chatStore = useChatStore()
+
+    expect(chatStore.rightPanelOpen).toBe(false)
+    const optionsBar = chatWrapper.find('[data-testid="retrieval-options-bar"]')
+    expect((optionsBar.element as HTMLElement).style.display).toBe('none')
+
+    await chatWrapper.find('[data-testid="toggle-retrieval-options"]').trigger('click')
+    expect((optionsBar.element as HTMLElement).style.display).toBe('')
+
+    await chatWrapper.find('[data-testid="toggle-citation-panel"]').trigger('click')
+    expect(chatStore.rightPanelOpen).toBe(true)
+    chatWrapper.unmount()
+
+    // 2. DocumentsView keeps upload zone tucked behind "+ 上传文档" modal button
+    const docsRouter = await makeRouter('/documents')
+    const docsWrapper = mount(DocumentsView, { global: { plugins: [pinia, docsRouter] } })
+    await flushPromises()
+
+    expect(docsWrapper.find('[data-testid="upload-modal"]').exists()).toBe(false)
+    await docsWrapper.find('[data-testid="open-upload-modal"]').trigger('click')
+    expect(docsWrapper.find('[data-testid="upload-modal"]').exists()).toBe(true)
+    expect(docsWrapper.find('[data-testid="upload-target-workspace"]').exists()).toBe(true)
+    docsWrapper.unmount()
   })
 })

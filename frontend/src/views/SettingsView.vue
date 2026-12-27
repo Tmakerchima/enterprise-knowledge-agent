@@ -1,5 +1,7 @@
 <script setup lang="ts">
+// 引入 Vue 的挂载钩子、响应式对象和变量
 import { onMounted, reactive, ref } from 'vue'
+// 引入企业、成员、加人、芯片、太阳月亮、对勾、加载、刷新、盾牌和关闭图标
 import {
   Building2,
   Users,
@@ -13,11 +15,17 @@ import {
   ShieldCheck,
   X
 } from 'lucide-vue-next'
+// 引入用量、评测和成员管理后端接口
 import { adminApi, workspaceApi } from '@/api/endpoints'
+// 引入认证与健康状态仓库
 import { useAuthStore } from '@/stores/auth'
+// 引入主题切换仓库
 import { useThemeStore } from '@/stores/theme'
+// 引入轻提示气泡仓库
 import { useToastStore } from '@/stores/toast'
+// 引入统一状态徽章组件
 import StatusBadge from '@/components/StatusBadge.vue'
+// 引入部门、评测、角色、用量、成员和工作区类型
 import type {
   Department,
   EvaluationSummary,
@@ -26,22 +34,36 @@ import type {
   UserProfile,
   WorkspaceSummary
 } from '@/types/api'
+// 引入部门翻译、花费和时间格式化工具
 import { departmentLabel, formatCostUsd, formatDateTime } from '@/utils/format'
 
+// 拿到登录用户信息仓库
 const auth = useAuthStore()
+// 拿到浅深色主题仓库
 const theme = useThemeStore()
+// 拿到消息提示仓库
 const toast = useToastStore()
 
+// 当前工作区概况
 const workspace = ref<WorkspaceSummary | null>(null)
+// 当前可见的工作区成员清单
 const users = ref<UserProfile[]>([])
+// 管理员可见的模型 Token 用量统计
 const usage = ref<UsageSummary | null>(null)
+// 管理员运行 RAG 安全评测后的结果报告
 const evaluation = ref<EvaluationSummary | null>(null)
+// 页面刷新中标记
 const loading = ref(false)
+// 评测运行中标记
 const evalLoading = ref(false)
+// 正在更新权限的成员 ID
 const updatingUserId = ref<string | null>(null)
 
+// 控制“添加成员”弹窗开关
 const showAddModal = ref(false)
+// 正在提交创建成员请求
 const creatingUser = ref(false)
+// 添加成员表单的输入值
 const newUser = reactive({
   fullName: '',
   email: '',
@@ -50,6 +72,7 @@ const newUser = reactive({
   department: 'GENERAL' as Department
 })
 
+// 企业支持配置的 6 个标准部门枚举
 const departments: Department[] = [
   'GENERAL',
   'FINANCE',
@@ -59,6 +82,7 @@ const departments: Department[] = [
   'ENGINEERING'
 ]
 
+// 并行加载健康状态、工作区信息、成员列表和（管理员专属）模型用量
 async function loadSettings() {
   loading.value = true
   try {
@@ -81,6 +105,7 @@ async function loadSettings() {
   }
 }
 
+// 管理员创建新企业成员并立即插进列表
 async function handleCreateUser() {
   if (!newUser.fullName.trim() || !newUser.email.trim() || newUser.password.length < 8) {
     toast.warning('请填写完整成员信息（密码不少于 8 位）')
@@ -98,6 +123,7 @@ async function handleCreateUser() {
     users.value.push(created)
     toast.success('成员添加成功', `${created.fullName} (${created.role})`)
     showAddModal.value = false
+    // 清空表单方便下次添加
     newUser.fullName = ''
     newUser.email = ''
     newUser.password = ''
@@ -110,6 +136,7 @@ async function handleCreateUser() {
   }
 }
 
+// 管理员修改某个成员的角色、部门或启用停用状态
 async function updateUserField(
   u: UserProfile,
   patch: { role?: Role; department?: Department; active?: boolean }
@@ -119,7 +146,7 @@ async function updateUserField(
     const updated = await workspaceApi.updateUser(u.id, patch)
     const idx = users.value.findIndex((item) => item.id === u.id)
     if (idx >= 0) users.value[idx] = updated
-    toast.success('成员权限已更新', `${updated.fullName} · ${updated.role} / ${updated.department}`)
+    toast.success('成员权限已更新', `${updated.fullName} · ${updated.role}`)
   } catch (err) {
     toast.error('更新成员失败', err instanceof Error ? err.message : undefined)
   } finally {
@@ -127,6 +154,7 @@ async function updateUserField(
   }
 }
 
+// 触发后端实时运行 18 条 RAG 准确率与防越权安全评测
 async function runEvaluation() {
   evalLoading.value = true
   try {
@@ -139,14 +167,16 @@ async function runEvaluation() {
   }
 }
 
+// 页面打开自动加载设置项
 onMounted(() => {
   void loadSettings()
 })
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-    <!-- Workspace Overview -->
+  <!-- 宽裕留白的系统设置页，模块化清晰分区 -->
+  <div class="mx-auto max-w-5xl space-y-6 p-5 sm:p-8">
+    <!-- 工作区概览卡 -->
     <div class="card p-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
@@ -159,31 +189,31 @@ onMounted(() => {
             <h2 class="text-base font-semibold text-slate-900 dark:text-white">
               {{ workspace?.name || auth.workspace?.name || '企业工作区' }}
             </h2>
-            <p class="font-mono text-xs text-slate-500">
-              Slug: {{ workspace?.slug || '—' }} · Plan: {{ workspace?.plan || 'ENTERPRISE' }}
+            <p class="font-mono text-xs text-slate-400">
+              {{ workspace?.slug || '—' }} · {{ workspace?.plan || 'ENTERPRISE' }}
             </p>
           </div>
         </div>
         <button type="button" class="btn-secondary !py-1.5 text-xs" :disabled="loading" @click="loadSettings">
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
-          刷新配置
+          刷新
         </button>
       </div>
 
       <div class="mt-4 grid gap-3 sm:grid-cols-3">
-        <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
-          <p class="text-[11px] text-slate-500">工作区成员数</p>
+        <div class="rounded-xl bg-[#fafbfc] p-3.5 dark:bg-[#0d1017]">
+          <p class="text-[11px] text-slate-500">工作区成员</p>
           <p class="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
             {{ workspace?.memberCount ?? users.length }}
           </p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
-          <p class="text-[11px] text-slate-500">知识库文档数</p>
+        <div class="rounded-xl bg-[#fafbfc] p-3.5 dark:bg-[#0d1017]">
+          <p class="text-[11px] text-slate-500">知识库文档</p>
           <p class="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
             {{ workspace?.documentCount ?? '—' }}
           </p>
         </div>
-        <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
+        <div class="rounded-xl bg-[#fafbfc] p-3.5 dark:bg-[#0d1017]">
           <p class="text-[11px] text-slate-500">创建时间</p>
           <p class="mt-1 font-mono text-xs font-medium text-slate-700 dark:text-slate-300">
             {{ formatDateTime(workspace?.createdAt) }}
@@ -192,19 +222,14 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- User & Role Management -->
+    <!-- 成员与 RBAC 角色管理表 -->
     <div class="card overflow-hidden">
       <div
-        class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-5 py-3.5 dark:border-slate-800/80"
+        class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 px-5 py-4 dark:border-slate-800/80"
       >
         <div class="flex items-center gap-2">
           <Users class="h-4 w-4 text-indigo-500" />
-          <div>
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">成员与 RBAC 部门权限管理</h3>
-            <p class="text-xs text-slate-500">
-              ADMIN 可管理工作区角色与部门（FINANCE 部门成员可访问财务密级文档，ADMIN 可访问全量文档及审批）。
-            </p>
-          </div>
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-white">成员与权限管理</h3>
         </div>
         <button
           v-if="auth.isAdmin"
@@ -220,37 +245,38 @@ onMounted(() => {
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead
-            class="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-[#141822]"
+            class="border-b border-slate-200/70 bg-[#fafbfc] text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-[#151a26]"
           >
             <tr>
-              <th class="px-5 py-3">成员姓名 / 邮箱</th>
+              <th class="px-5 py-3">成员</th>
               <th v-if="auth.isGlobalAdmin" class="px-4 py-3">所属工作区</th>
-              <th class="px-4 py-3">系统角色</th>
-              <th class="px-4 py-3">所属部门</th>
-              <th class="px-4 py-3">账号状态</th>
+              <th class="px-4 py-3">角色</th>
+              <th class="px-4 py-3">部门</th>
+              <th class="px-4 py-3">状态</th>
               <th class="px-5 py-3">加入时间</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80">
-            <tr v-for="u in users" :key="u.id" class="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-              <td class="px-5 py-3">
-                <p class="font-semibold text-slate-900 dark:text-slate-100">
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/70">
+            <tr v-for="u in users" :key="u.id" class="hover:bg-slate-50/70 dark:hover:bg-slate-800/25">
+              <td class="px-5 py-3.5">
+                <p class="font-medium text-slate-900 dark:text-slate-100">
                   {{ u.fullName }}
                   <span
                     v-if="u.id === auth.user?.id"
-                    class="ml-1 rounded bg-indigo-100 px-1 py-0.5 text-[10px] text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                    class="ml-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
                   >
-                    当前账号
+                    当前
                   </span>
                 </p>
-                <p class="font-mono text-[11px] text-slate-500">{{ u.email }}</p>
+                <p class="font-mono text-[11px] text-slate-400">{{ u.email }}</p>
               </td>
-              <td v-if="auth.isGlobalAdmin" class="px-4 py-3">
-                <span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              <td v-if="auth.isGlobalAdmin" class="px-4 py-3.5">
+                <span class="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   {{ u.workspaceName || workspace?.name || '—' }}
                 </span>
               </td>
-              <td class="px-4 py-3">
+              <!-- 严格权限防越权：非全球管理员看不到 GLOBAL_ADMIN 选项也不能修改全球管理员 -->
+              <td class="px-4 py-3.5">
                 <select
                   v-if="auth.isAdmin && u.id !== auth.user?.id && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   :value="u.role"
@@ -265,7 +291,7 @@ onMounted(() => {
                 </select>
                 <StatusBadge v-else kind="role" :value="u.role" />
               </td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3.5">
                 <select
                   v-if="auth.isAdmin && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   :value="u.department"
@@ -285,29 +311,29 @@ onMounted(() => {
                   {{ departmentLabel(u.department) }}
                 </span>
               </td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3.5">
                 <button
                   v-if="auth.isAdmin && u.id !== auth.user?.id && (auth.isGlobalAdmin || u.role !== 'GLOBAL_ADMIN')"
                   type="button"
                   class="badge cursor-pointer"
                   :class="
                     u.active
-                      ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300'
+                      ? 'bg-emerald-50/80 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300'
                       : 'bg-slate-100 text-slate-500 ring-slate-400/20 dark:bg-slate-800 dark:text-slate-400'
                   "
                   :disabled="updatingUserId === u.id"
                   @click="updateUserField(u, { active: !u.active })"
                 >
-                  {{ u.active ? '已启用 Active' : '已停用 Disabled' }}
+                  {{ u.active ? '已启用' : '已停用' }}
                 </button>
                 <span
                   v-else
-                  class="badge bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  class="badge bg-emerald-50/80 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300"
                 >
-                  {{ u.active ? 'Active' : 'Disabled' }}
+                  {{ u.active ? '已启用' : '已停用' }}
                 </span>
               </td>
-              <td class="px-5 py-3 font-mono text-[11px] text-slate-500">
+              <td class="px-5 py-3.5 font-mono text-[11px] text-slate-400">
                 {{ formatDateTime(u.createdAt) }}
               </td>
             </tr>
@@ -316,14 +342,14 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- System & AI Status + Theme Preference -->
+    <!-- 下方两栏：AI 模型引擎状态 + 浅深色主题偏好 -->
     <div class="grid gap-6 lg:grid-cols-3">
-      <!-- AI & Vector Engine Status -->
+      <!-- AI 模型、向量模式与 RAG 评测卡 -->
       <div class="card p-5 lg:col-span-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <Cpu class="h-4 w-4 text-indigo-500" />
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">系统与 AI 引擎配置状态</h3>
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">AI 引擎与评测状态</h3>
           </div>
           <button
             v-if="auth.isAdmin"
@@ -334,13 +360,13 @@ onMounted(() => {
           >
             <Loader2 v-if="evalLoading" class="h-3.5 w-3.5 animate-spin" />
             <ShieldCheck v-else class="h-3.5 w-3.5" />
-            运行 RAG 安全与准确率评测
+            运行 18 项 RAG 评测
           </button>
         </div>
 
         <div class="mt-4 grid gap-3 sm:grid-cols-2">
-          <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
-            <p class="text-[11px] text-slate-500">AI Provider / 活跃模型</p>
+          <div class="rounded-xl bg-[#fafbfc] p-3.5 dark:bg-[#0d1017]">
+            <p class="text-[11px] text-slate-500">AI 模型与接入方式</p>
             <p class="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-white">
               {{
                 auth.health?.aiConfigured && auth.health?.chatModel
@@ -348,35 +374,35 @@ onMounted(() => {
                   : auth.health?.aiProvider || '—'
               }}
               <span
-                class="ml-1.5 rounded px-1.5 py-0.5 text-[10px]"
+                class="ml-1.5 rounded-md px-1.5 py-0.5 text-[10px]"
                 :class="
                   auth.health?.aiConfigured
                     ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                     : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
                 "
               >
-                {{ auth.health?.aiConfigured ? 'Live API' : 'Local / Test Mode' }}
+                {{ auth.health?.aiConfigured ? 'Live API' : 'Local Mode' }}
               </span>
             </p>
-            <p v-if="auth.health?.embeddingProvider" class="mt-0.5 font-mono text-[10px] text-slate-500">
+            <p v-if="auth.health?.embeddingProvider" class="mt-1 font-mono text-[10px] text-slate-400">
               Provider: {{ auth.health.aiProvider }} · Embedding: {{ auth.health.embeddingProvider }}
             </p>
           </div>
-          <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
-            <p class="text-[11px] text-slate-500">数据库与向量检索模式</p>
+          <div class="rounded-xl bg-[#fafbfc] p-3.5 dark:bg-[#0d1017]">
+            <p class="text-[11px] text-slate-500">数据库与向量存储</p>
             <p class="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-white">
-              DB {{ auth.health?.database || '—' }} · Vector {{ auth.health?.vectorStoreMode || '—' }}
+              DB {{ auth.health?.database || '—' }} · {{ auth.health?.vectorStoreMode || '—' }}
             </p>
           </div>
         </div>
 
-        <!-- Token Usage Breakdown -->
-        <div v-if="usage" class="mt-4 space-y-2 border-t border-slate-200/80 pt-4 dark:border-slate-800/80">
+        <!-- 累计 Token 消耗明细 -->
+        <div v-if="usage" class="mt-4 space-y-2 border-t border-slate-200/70 pt-4 dark:border-slate-800/80">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="font-semibold text-slate-700 dark:text-slate-200">
-              累计 API 用量 ({{ usage.requestCount }} 次调用)
+            <span class="font-medium text-slate-700 dark:text-slate-200">
+              累计调用 {{ usage.requestCount }} 次
             </span>
-            <span class="font-mono text-slate-600 dark:text-slate-300">
+            <span class="font-mono text-slate-500 dark:text-slate-300">
               {{ usage.totalTokens.toLocaleString() }} tokens · {{ formatCostUsd(usage.estimatedCostUsd) }}
             </span>
           </div>
@@ -384,45 +410,43 @@ onMounted(() => {
             <div
               v-for="op in usage.byOperation"
               :key="op.operation"
-              class="flex items-center justify-between rounded-lg border border-slate-200/70 px-3 py-2 text-xs dark:border-slate-800"
+              class="flex items-center justify-between rounded-xl border border-slate-200/70 px-3 py-2 text-xs dark:border-slate-800"
             >
               <span class="font-mono font-medium">{{ op.operation }}</span>
-              <span class="font-mono text-slate-500">
-                {{ op.count }}次 · {{ op.totalTokens }} tok · {{ formatCostUsd(op.estimatedCostUsd) }}
+              <span class="font-mono text-slate-400">
+                {{ op.count }}次 · {{ op.totalTokens }} tok
               </span>
             </div>
           </div>
         </div>
 
-        <!-- Evaluation Snapshot -->
+        <!-- 在线评测结果快照 -->
         <div
           v-if="evaluation"
           class="mt-4 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/20"
         >
           <div class="flex items-center justify-between font-semibold text-emerald-800 dark:text-emerald-300">
-            <span>RAG 评测结果 ({{ evaluation.passedCases }}/{{ evaluation.totalCases }} 通过)</span>
-            <span class="font-mono">RBAC 泄露: {{ evaluation.rbacLeakCount }} · 跨租户泄露: {{ evaluation.crossTenantLeakCount }}</span>
+            <span>评测通过：{{ evaluation.passedCases }}/{{ evaluation.totalCases }}</span>
+            <span class="font-mono">RBAC 泄露 {{ evaluation.rbacLeakCount }} · 跨租户泄露 {{ evaluation.crossTenantLeakCount }}</span>
           </div>
           <div class="mt-2 grid grid-cols-3 gap-2 font-mono text-[11px]">
-            <div>准确率: {{ (evaluation.groundedAccuracy * 100).toFixed(1) }}%</div>
-            <div>引用准确: {{ (evaluation.citationAccuracy * 100).toFixed(1) }}%</div>
-            <div>防幻觉拒答: {{ (evaluation.unanswerableRefusalRate * 100).toFixed(1) }}%</div>
+            <div>准确率 {{ (evaluation.groundedAccuracy * 100).toFixed(1) }}%</div>
+            <div>引用 {{ (evaluation.citationAccuracy * 100).toFixed(1) }}%</div>
+            <div>拒答 {{ (evaluation.unanswerableRefusalRate * 100).toFixed(1) }}%</div>
           </div>
         </div>
       </div>
 
-      <!-- Theme Preference -->
-      <div class="card p-5">
-        <h3 class="text-sm font-semibold text-slate-900 dark:text-white">界面外观偏好</h3>
-        <p class="mt-1 text-xs text-slate-500">主题偏好自动保存在本地浏览器存储中。</p>
-
+      <!-- 浅色 / 深色外观偏好卡片 -->
+      <div class="card h-fit p-5">
+        <h3 class="text-sm font-semibold text-slate-900 dark:text-white">外观主题</h3>
         <div class="mt-4 grid grid-cols-2 gap-3">
           <button
             type="button"
-            class="flex flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-all"
+            class="flex flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-colors"
             :class="
               theme.mode === 'light'
-                ? 'border-indigo-500 bg-indigo-50/50 text-indigo-700 ring-2 ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-300'
+                ? 'border-indigo-500 bg-indigo-50/40 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
                 : 'border-slate-200 hover:border-slate-300 dark:border-slate-800'
             "
             @click="theme.applyTheme('light')"
@@ -434,10 +458,10 @@ onMounted(() => {
 
           <button
             type="button"
-            class="flex flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-all"
+            class="flex flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-colors"
             :class="
               theme.mode === 'dark'
-                ? 'border-indigo-500 bg-indigo-50/50 text-indigo-700 ring-2 ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-300'
+                ? 'border-indigo-500 bg-indigo-50/40 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
                 : 'border-slate-200 hover:border-slate-300 dark:border-slate-800'
             "
             @click="theme.applyTheme('dark')"
@@ -450,13 +474,13 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Add User Modal -->
+    <!-- 添加成员弹窗 -->
     <div
       v-if="showAddModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
       @click.self="showAddModal = false"
     >
-      <div class="card w-full max-w-md p-5">
+      <div class="card w-full max-w-md p-6">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-semibold text-slate-900 dark:text-white">添加工作区成员</h3>
           <button type="button" class="btn-ghost !p-1" @click="showAddModal = false">
@@ -466,20 +490,20 @@ onMounted(() => {
 
         <form class="mt-4 space-y-3" @submit.prevent="handleCreateUser">
           <div>
-            <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">姓名</label>
+            <label class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">姓名</label>
             <input v-model="newUser.fullName" type="text" required class="input-field" placeholder="李华" />
           </div>
           <div>
-            <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">工作邮箱</label>
+            <label class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">工作邮箱</label>
             <input v-model="newUser.email" type="email" required class="input-field" placeholder="lihua@company.com" />
           </div>
           <div>
-            <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">初始密码（至少 8 位）</label>
+            <label class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">初始密码（至少 8 位）</label>
             <input v-model="newUser.password" type="password" required minlength="8" class="input-field" />
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">角色</label>
+              <label class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">角色</label>
               <select v-model="newUser.role" class="input-field" data-testid="create-user-role-select">
                 <option value="MEMBER">MEMBER</option>
                 <option value="ADMIN">ADMIN</option>
@@ -487,7 +511,7 @@ onMounted(() => {
               </select>
             </div>
             <div>
-              <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">部门</label>
+              <label class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">部门</label>
               <select v-model="newUser.department" class="input-field">
                 <option v-for="d in departments" :key="d" :value="d">{{ departmentLabel(d) }}</option>
               </select>
