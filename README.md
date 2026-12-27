@@ -4,6 +4,8 @@
 
 Designed for small-to-medium enterprises (SMEs) that need employees to query internal policies, handbooks, finance guidelines, SLA specs, and contracts with **verifiable `[1]`/`[2]` citations**, **zero unauthorized RBAC/tenant leakage**, **honest anti-hallucination refusals**, and **audited human-in-the-loop Agent workflows**.
 
+> **新手友好导读（12 岁也能秒懂）**：第一次接触 RAG、向量检索、RRF、状态机、JWT、多租户隔离等专业名词？先看这份 3 分钟速览手册 -> **[`docs/GLOSSARY_FOR_BEGINNERS.md`](docs/GLOSSARY_FOR_BEGINNERS.md)**！
+
 ---
 
 ## System Architecture
@@ -232,6 +234,7 @@ npm run build
 
 ## Documentation Index
 
+- [`docs/GLOSSARY_FOR_BEGINNERS.md`](docs/GLOSSARY_FOR_BEGINNERS.md) — 给 12 岁小朋友也能秒懂的项目专业名词手册（20 个核心技术词通俗类比 + 代码直达链接）
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — 5 Mermaid diagrams, 12-table schema, Agent compliance matrix, and canonical REST + SSE API contract
 - [`PROJECT_PLAN.md`](PROJECT_PLAN.md) — 6-milestone architecture & delivery roadmap
 - [`TASKS.md`](TASKS.md) — Milestone completion checklist
