@@ -1,4 +1,4 @@
-// 引入 Pinia 状态管家、Vue 响应式盒子、智能体/聊天/会话接口、类型定义和幂等键工具
+// 引入 Pinia 状态管家、Vue 响应式盒子、智能体/聊天/会话接口、类型定义、冷启动工具和幂等键工具
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { agentApi, chatApi, conversationsApi } from '@/api/endpoints'
@@ -11,11 +11,96 @@ import type {
   ChatMessage,
   Citation,
   Conversation,
-  RetrievalMode
+  RetrievalMode,
+  ThinkingStep
 } from '@/types/api'
+import {
+  COLD_START_MAX_AUTH_RETRIES,
+  COLD_START_RETRY_DELAY_MS,
+  isTransientColdStartError
+} from '@/utils/coldStart'
 import { generateIdempotencyKey } from '@/utils/format'
 
-// 定义“AI 聊天大管家”仓库：管理所有会话、流式打字回复、原文引用、轨迹回放和人工审批
+// 超过 3.5 秒还没收到云端首个流式字节时，自动切换为“唤醒云端演示服务”提示
+export const CHAT_COLD_START_HINT_MS = 3500
+
+// 把历史数据库里保存的 AgentStepTrace 列表翻译成简洁易懂的中文思考步骤清单
+export function buildStepsFromTraces(traces?: AgentStepTrace[]): ThinkingStep[] {
+  // 没有历史轨迹就直接返回空数组
+  if (!traces || traces.length === 0) return []
+  // 逐条把技术轨迹转成人话步骤对象
+  return traces.map((trace, idx) => {
+    // 提取步骤名和目标状态，方便决定中文标题
+    const stepName = trace.stepName || ''
+    const toState = trace.toState as AgentRunState | undefined
+    // 按步骤类型匹配清晰的中文标题
+    let title = stepName || `执行步骤 ${trace.stepOrder ?? idx + 1}`
+    if (stepName === 'plan_execution' || toState === 'PLANNING') {
+      // 意图规划站
+      title = '完成意图规划'
+    } else if (stepName === 'validate_tool_arguments' || toState === 'TOOL_VALIDATION') {
+      // 工具参数安检站
+      title = '工具参数安检通过'
+    } else if (stepName === 'execute_rag_search' || toState === 'RETRIEVING') {
+      // 企业知识库混合检索站
+      title = '知识库检索完成'
+    } else if (stepName === 'execute_tool' || toState === 'TOOL_EXECUTING') {
+      // 确定性业务工具执行站
+      title = '工具执行完成'
+    } else if (stepName === 'await_human_approval' || toState === 'AWAITING_APPROVAL') {
+      // 敏感操作人工审批站
+      title = '已暂停并等待管理员审批'
+    } else if (stepName === 'synthesize_answer' || toState === 'SYNTHESIZING' || toState === 'COMPLETED') {
+      // 大模型综合组织答复站
+      title = '回答生成完成'
+    }
+
+    // 整理一句简短易懂的细节说明（优先展示报错或工具名称）
+    let detail: string | undefined
+    if (trace.errorMessage) {
+      // 出错时把错误原因附在步骤下方
+      detail = trace.errorMessage
+    } else if (trace.toolName) {
+      // 调用了工具就展示工具名字
+      detail = `使用工具 ${trace.toolName}`
+    } else if (trace.fromState && trace.toState) {
+      // 普通状态流转展示起止站点
+      detail = `${trace.fromState} → ${trace.toState}`
+    }
+
+    // 判断这一步最终是失败还是成功
+    const failed = Boolean(trace.errorMessage) || trace.status?.toUpperCase() === 'FAILED'
+    // 返回标准化的思考步骤对象
+    return {
+      id: trace.id || `${stepName || 'trace'}-${trace.stepOrder ?? idx}`,
+      state: toState,
+      title,
+      detail,
+      status: failed ? 'failed' : 'done',
+      toolName: trace.toolName ?? null,
+      durationMs: trace.latencyMs ?? null
+    }
+  })
+}
+
+// 把后端步骤状态字符串安全归一化成前端支持的三种值
+function normalizeStepStatus(raw: unknown): 'running' | 'done' | 'failed' {
+  // 统一转成小写方便比对
+  const s = typeof raw === 'string' ? raw.toLowerCase() : ''
+  // 失败状态统一标红
+  if (s === 'failed' || s === 'error') return 'failed'
+  // 进行中状态显示转圈动画
+  if (s === 'running' || s === 'in_progress') return 'running'
+  // 其余情况视为已完成
+  return 'done'
+}
+
+// 等待指定毫秒数的轻量异步延时工具（用于冷启动自动重试间隔）
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+// 定义“AI 聊天大管家”仓库：管理所有会话、流式打字回复、实时思考步骤、原文引用和人工审批
 export const useChatStore = defineStore('chat', () => {
   // 左侧列表里保存的历史聊天会话清单
   const conversations = ref<Conversation[]>([])
@@ -229,8 +314,15 @@ export const useChatStore = defineStore('chat', () => {
     if (target) {
       // 同步状态机当前状态
       target.agentState = run.state
-      // 有轨迹步骤就补上
-      if (run.stepTraces && run.stepTraces.length > 0) target.stepTraces = run.stepTraces
+      // 有轨迹步骤就补上，且历史消息如果没有实时步骤则自动翻译成中文思考步骤
+      if (run.stepTraces && run.stepTraces.length > 0) {
+        // 保存原始技术轨迹
+        target.stepTraces = run.stepTraces
+        // 历史消息未经过实时流推送时，用轨迹生成清晰的中文思考步骤时间线
+        if (!target.thinkingSteps || target.thinkingSteps.length === 0) {
+          target.thinkingSteps = buildStepsFromTraces(run.stepTraces)
+        }
+      }
       // 同步挂起或更新后的审批单
       if (run.pendingApproval !== undefined) target.pendingApproval = run.pendingApproval
       // 同步是否有证据支撑（防幻觉标记）
@@ -289,8 +381,13 @@ export const useChatStore = defineStore('chat', () => {
       if (res.answer) target.content = res.answer
       // 有引用就更新引用
       if (res.citations) target.citations = res.citations
-      // 有步骤轨迹就更新轨迹
-      if (res.stepTraces) target.stepTraces = res.stepTraces
+      // 有步骤轨迹就更新轨迹，并同步生成中文思考步骤
+      if (res.stepTraces) {
+        target.stepTraces = res.stepTraces
+        if (!target.thinkingSteps || target.thinkingSteps.length === 0) {
+          target.thinkingSteps = buildStepsFromTraces(res.stepTraces)
+        }
+      }
       // 有审批单就更新审批单
       if (res.pendingApproval !== undefined) target.pendingApproval = res.pendingApproval
       // 有 Token 统计就更新统计
@@ -314,6 +411,37 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // 把气泡里某一条思考步骤按 id 原地更新或追加到末尾
+  function upsertThinkingStep(msg: ChatMessage, step: ThinkingStep) {
+    // 确保思考步骤数组已初始化
+    if (!msg.thinkingSteps) {
+      msg.thinkingSteps = []
+    }
+    // 查找是否已经存在同 id 步骤
+    const idx = msg.thinkingSteps.findIndex((s) => s.id === step.id)
+    // 已存在就原地合并更新，否则追加一条新步骤
+    if (idx >= 0) {
+      msg.thinkingSteps[idx] = {
+        ...msg.thinkingSteps[idx],
+        ...step
+      }
+    } else {
+      msg.thinkingSteps.push(step)
+    }
+  }
+
+  // 收尾清理：把气泡里还停留在“进行中”转圈的步骤统一改成完成或失败，绝不留下卡死的转圈
+  function settleRunningSteps(msg: ChatMessage, finalStatus: 'done' | 'failed') {
+    // 没有步骤清单就不用处理
+    if (!msg.thinkingSteps || msg.thinkingSteps.length === 0) return
+    // 逐条检查还在转圈的步骤并结束它们
+    for (const step of msg.thinkingSteps) {
+      if (step.status === 'running') {
+        step.status = finalStatus
+      }
+    }
+  }
+
   // 拉下本地“刹车手柄”：立刻切断正在进行的 SSE 流式网络连接
   function abortActiveStream() {
     // 如果当前确实有连接在跑，就发出中断信号
@@ -327,7 +455,7 @@ export const useChatStore = defineStore('chat', () => {
     streaming.value = false
   }
 
-  // 发送一条用户提问：先立刻把问题和 AI 占位气泡画上屏，再接通 SSE 水管边收边吐字
+  // 发送一条用户提问：立刻展示“连接云端知识引擎”实时步骤，支持冷启动提示与自动重试
   async function sendMessage(rawContent: string) {
     // 去掉问题首尾多余空白
     const content = rawContent.trim()
@@ -348,7 +476,7 @@ export const useChatStore = defineStore('chat', () => {
       createdAt: nowIso
     })
 
-    // 紧接着放一个空的 AI 气泡占位，等着后端把字一颗一颗填进来
+    // 紧接着放一个 AI 气泡占位，并先推入第 1 条安静的“连接云端知识引擎”实时步骤
     const assistantMsg: ChatMessage = {
       id: tempAssistantId,
       conversationId: activeConversationId.value || undefined,
@@ -359,6 +487,15 @@ export const useChatStore = defineStore('chat', () => {
       agentRunId: null,
       agentState: 'PLANNING',
       stepTraces: [],
+      thinkingSteps: [
+        {
+          id: 'connect',
+          title: '连接云端知识引擎',
+          detail: '正在建立实时流式通道...',
+          status: 'running'
+        }
+      ],
+      reasoningText: '',
       pendingApproval: null,
       usage: null,
       createdAt: nowIso,
@@ -371,44 +508,114 @@ export const useChatStore = defineStore('chat', () => {
     // 进入流式回答状态，并重置本轮的进度与右侧证据栏
     streaming.value = true
     currentState.value = 'PLANNING'
-    currentStepMessage.value = '正在规划执行步骤...'
+    currentStepMessage.value = '正在建立实时流式通道...'
     activeRunId.value = null
     activeCitations.value = []
     activeTraceSteps.value = []
     selectedCitationIndex.value = null
 
-    // 为这次对话创建新的刹车手柄和防重提交幂等键
+    // 为这次对话创建新的刹车手柄、防重提交幂等键和冷启动计时器
     abortController = new AbortController()
     const idempotencyKey = generateIdempotencyKey('chat')
+    const streamStartedAt = Date.now()
+    let receivedAnyEvent = false
 
-    // 正式接通后端 SSE 流式问答接口
+    // 启动每秒滴答一次的冷启动观察时钟：超过 3.5 秒还没收到首包就温柔提示正在唤醒 Render
+    const connectTicker = setInterval(() => {
+      // 一旦后端发来任意一条事件，立刻不再改写连接提示
+      if (receivedAnyEvent) return
+      const elapsedMs = Date.now() - streamStartedAt
+      // 超过 3.5 秒判定云端免费实例可能正在休眠冷启动
+      if (elapsedMs >= CHAT_COLD_START_HINT_MS) {
+        const msg = messages.value.find((m) => m.id === tempAssistantId)
+        if (!msg) return
+        const sec = Math.max(4, Math.floor(elapsedMs / 1000))
+        // 把第一条步骤原位更新为透明的冷启动倒计时
+        upsertThinkingStep(msg, {
+          id: 'connect',
+          title: '唤醒云端演示服务',
+          detail: `Render 免费实例休眠唤醒约需 40–90 秒，已等待 ${sec}s，唤醒后将自动继续...`,
+          status: 'running'
+        })
+      }
+    }, 1000)
+
+    // 正式接通后端 SSE 流式问答接口（如果在首包前遇到 502/503/504 断连会自动重试最多 2 次）
     try {
-      // 发起流式请求，并把每一条实时事件交由 handleStreamEvent 分发处理
-      await chatApi.stream(
-        {
-          conversationId: activeConversationId.value,
-          message: content,
-          retrievalMode: retrievalMode.value,
-          topK: topK.value,
-          idempotencyKey,
-          ...(selectedWorkspaceId.value ? { workspaceId: selectedWorkspaceId.value } : {})
-        },
-        {
-          // 每收到一个 SSE 事件就找到对应的 AI 气泡更新内容
-          onEvent(eventName, data) {
-            // 定位当前正在吐字的那条 AI 消息
-            const msg = messages.value.find((m) => m.id === tempAssistantId)
-            // 如果用户切换会话把气泡清掉了，直接跳过
-            if (!msg) return
-            // 按事件类型更新状态、引用、正文或审批卡片
-            handleStreamEvent(eventName, data, msg)
+      let retryAttempt = 0
+      while (true) {
+        try {
+          // 发起流式请求，并把每一条实时事件交由 handleStreamEvent 分发处理
+          await chatApi.stream(
+            {
+              conversationId: activeConversationId.value,
+              message: content,
+              retrievalMode: retrievalMode.value,
+              topK: topK.value,
+              idempotencyKey,
+              ...(selectedWorkspaceId.value ? { workspaceId: selectedWorkspaceId.value } : {})
+            },
+            {
+              // 每收到一个 SSE 事件就找到对应的 AI 气泡更新步骤与正文
+              onEvent(eventName, data) {
+                // 定位当前正在吐字的那条 AI 消息
+                const msg = messages.value.find((m) => m.id === tempAssistantId)
+                // 如果用户切换会话把气泡清掉了，直接跳过
+                if (!msg) return
+                // 收到首个云端事件时立刻把“连接云端知识引擎”标成已完成并记下耗时
+                if (!receivedAnyEvent) {
+                  receivedAnyEvent = true
+                  const connectStep = msg.thinkingSteps?.find((s) => s.id === 'connect')
+                  if (connectStep && connectStep.status === 'running') {
+                    connectStep.status = 'done'
+                    connectStep.durationMs = Math.max(1, Date.now() - streamStartedAt)
+                    if (connectStep.title === '连接云端知识引擎') {
+                      connectStep.detail = '实时流式通道已就绪'
+                    }
+                  }
+                }
+                // 按事件类型更新思考步骤、深度思考、状态、引用、正文或审批卡片
+                handleStreamEvent(eventName, data, msg)
+              }
+            },
+            {
+              signal: abortController.signal,
+              idempotencyKey
+            }
+          )
+          // 顺利流完跳出重试循环
+          break
+        } catch (err) {
+          // 定位当前气泡，检查是否符合冷启动重试条件（未吐字、未手动中断、属于 502/503/504 瞬断）
+          const msg = messages.value.find((m) => m.id === tempAssistantId)
+          const canRetry =
+            !receivedAnyEvent &&
+            !msg?.content &&
+            !abortController?.signal.aborted &&
+            isTransientColdStartError(err) &&
+            retryAttempt < COLD_START_MAX_AUTH_RETRIES
+          // 不满足重试条件就直接向外抛出给外层 catch 处理
+          if (!canRetry) {
+            throw err
           }
-        },
-        {
-          signal: abortController.signal,
-          idempotencyKey
+          // 累计重试次数并把进度透明展示在 connect 步骤上
+          retryAttempt += 1
+          if (msg) {
+            upsertThinkingStep(msg, {
+              id: 'connect',
+              title: '唤醒云端演示服务',
+              detail: `正在重试连接云端服务（第 ${retryAttempt}/${COLD_START_MAX_AUTH_RETRIES} 次）...`,
+              status: 'running'
+            })
+          }
+          // 耐心等待 4 秒后再次连接云端
+          await waitMs(COLD_START_RETRY_DELAY_MS)
+          // 如果等待期间用户点了停止，就不再重发
+          if (abortController?.signal.aborted) {
+            throw err
+          }
         }
-      )
+      }
     } catch (err) {
       // 出错或被手动中止时，找到那条 AI 气泡更新最终状态
       const msg = messages.value.find((m) => m.id === tempAssistantId)
@@ -418,27 +625,34 @@ export const useChatStore = defineStore('chat', () => {
         if (err instanceof DOMException && err.name === 'AbortError') {
           // 还没标成已中断时补上中断标记
           if (msg.agentState !== 'INTERRUPTED') {
-            // 标记为已中断
             msg.agentState = 'INTERRUPTED'
           }
+          // 收尾未完成步骤避免转圈卡死
+          settleRunningSteps(msg, 'done')
         } else {
           // 真正的网络或后端异常，标记失败并给一句贴心提示
           msg.agentState = 'FAILED'
-          msg.error = err instanceof Error ? err.message : '请求流中断'
+          msg.error = isTransientColdStartError(err)
+            ? '云端演示后端仍在休眠唤醒中，请稍候片刻再重新发送。'
+            : err instanceof Error
+              ? err.message
+              : '请求流中断'
+          // 把仍在运行中的步骤标为失败
+          settleRunningSteps(msg, 'failed')
           // 如果一个字都没吐出来就断了，填一句兜底提示
           if (!msg.content) {
-            // 提示用户检查服务或重试
             msg.content = '请求处理失败，请检查后端服务状态或重试。'
           }
         }
       }
     } finally {
-      // 无论成功、中断还是报错，最后都要把气泡的“正在打字”光标关掉
+      // 无论如何一定要清掉冷启动观察定时器
+      clearInterval(connectTicker)
+      // 无论成功、中断还是报错，最后都要把气泡的“正在打字”光标和残留转圈关掉
       const msg = messages.value.find((m) => m.id === tempAssistantId)
-      // 结束该消息的流式动画
       if (msg) {
-        // 停止打字动画
         msg.streaming = false
+        settleRunningSteps(msg, msg.agentState === 'FAILED' ? 'failed' : 'done')
       }
       // 重置全局流式状态和刹车手柄
       streaming.value = false
@@ -446,7 +660,6 @@ export const useChatStore = defineStore('chat', () => {
       abortController = null
       // 如果拿到了运行编号，最后拉一次完整轨迹把每一步详情补齐
       if (activeRunId.value) {
-        // 补全状态机完整执行记录
         await hydrateRunTrace(activeRunId.value, tempAssistantId)
       }
       // 顺手刷新左侧历史会话列表，把新生成的会话标题显出来
@@ -461,26 +674,74 @@ export const useChatStore = defineStore('chat', () => {
 
     // 只要事件里带了正式的会话编号，立刻记下来绑定到当前对话
     if (typeof obj.conversationId === 'string' && obj.conversationId) {
-      // 记录活跃会话编号
       activeConversationId.value = obj.conversationId
       msg.conversationId = obj.conversationId
     }
     // 只要事件里带了智能体运行编号，立刻记下来
     if (typeof obj.runId === 'string' && obj.runId) {
-      // 记录活跃运行编号
       activeRunId.value = obj.runId
       msg.agentRunId = obj.runId
     }
 
-    // 按事件种类分流处理：进度、引用、打字片段、人工审批、完成或出错
+    // 按事件种类分流处理：细粒度步骤、深度思考、进度、引用、打字片段、人工审批、完成或出错
     switch (eventName) {
-      // 状态机走到新站点时的实时进度广播
+      // Codex / Antigravity 风格实时细粒度执行步骤广播
+      case 'step': {
+        // 提取步骤编号（同一编号重复推送时会从 running 原地更新为 done/failed）
+        const stepId = String(obj.stepId || obj.id || obj.state || `step-${Date.now()}`)
+        const stepState = obj.state as AgentRunState | undefined
+        const stepTitle = typeof obj.title === 'string' && obj.title ? obj.title : '执行处理步骤'
+        const stepDetail = typeof obj.detail === 'string' ? obj.detail : undefined
+        const stepStatus = normalizeStepStatus(obj.status)
+        const toolName = typeof obj.toolName === 'string' ? obj.toolName : null
+        const durationMs = typeof obj.durationMs === 'number' ? obj.durationMs : null
+
+        // 原地更新或追加到气泡的实时思考步骤时间线
+        upsertThinkingStep(msg, {
+          id: stepId,
+          state: stepState,
+          title: stepTitle,
+          detail: stepDetail,
+          status: stepStatus,
+          toolName,
+          durationMs
+        })
+
+        // 同步更新当前状态站点与简短文案
+        if (stepState) {
+          currentState.value = stepState
+          msg.agentState = stepState
+          activeRunMeta.value = {
+            ...activeRunMeta.value,
+            runId: msg.agentRunId,
+            state: stepState
+          }
+        }
+        currentStepMessage.value = stepDetail || stepTitle
+        break
+      }
+
+      // 大模型实时推送的内部推理过程片段（不混入正式回答正文）
+      case 'reasoning': {
+        const delta =
+          typeof data === 'string'
+            ? data
+            : typeof obj.delta === 'string'
+              ? obj.delta
+              : typeof obj.reasoning === 'string'
+                ? obj.reasoning
+                : ''
+        // 追加到深度思考草稿文本中
+        if (delta) {
+          msg.reasoningText = (msg.reasoningText || '') + delta
+        }
+        break
+      }
+
+      // 状态机走到新站点时的实时进度广播（向下兼容旧事件）
       case 'status': {
-        // 取出新的状态站点名
         const nextState = obj.state as AgentRunState | undefined
-        // 有新状态就同步到气泡和右侧指标栏
         if (nextState) {
-          // 更新实时状态
           currentState.value = nextState
           msg.agentState = nextState
           activeRunMeta.value = {
@@ -489,9 +750,7 @@ export const useChatStore = defineStore('chat', () => {
             state: nextState
           }
         }
-        // 如果附带了中文步骤提示，更新进度条文字
         if (typeof obj.message === 'string') {
-          // 显示当前步骤说明
           currentStepMessage.value = obj.message
         }
         break
@@ -499,18 +758,14 @@ export const useChatStore = defineStore('chat', () => {
 
       // 知识库检索完毕，送来了原文引用证据列表
       case 'citations': {
-        // 兼容包在对象里的 citations 数组或直接传数组两种格式
         const list = Array.isArray(obj.citations)
           ? (obj.citations as Citation[])
           : Array.isArray(data)
             ? (data as Citation[])
             : []
-        // 把引用证据存进气泡和右侧证据面板
         msg.citations = list
         activeCitations.value = list
-        // 如果同时标明了证据是否充分，顺手记下来
         if (typeof obj.grounded === 'boolean') {
-          // 同步防幻觉标记
           msg.grounded = obj.grounded
         }
         break
@@ -518,7 +773,6 @@ export const useChatStore = defineStore('chat', () => {
 
       // AI 正在像打字机一样吐出新的一小段文字
       case 'token': {
-        // 兼容纯字符串、delta 字段或 token 字段三种格式
         const chunk =
           typeof data === 'string'
             ? data
@@ -527,9 +781,7 @@ export const useChatStore = defineStore('chat', () => {
               : typeof obj.token === 'string'
                 ? obj.token
                 : ''
-        // 把新吐出来的字拼到气泡正文末尾
         if (chunk) {
-          // 实时追加文字，屏幕立刻跟着动
           msg.content += chunk
         }
         break
@@ -537,15 +789,11 @@ export const useChatStore = defineStore('chat', () => {
 
       // 触发敏感工具操作，AI 按下暂停键等待人类管理员审批
       case 'approval_required': {
-        // 取出审批单详情
         const approval = (obj.approval || obj.pendingApproval || obj) as ApprovalRequest
-        // 把状态切成“等待人工审批”
         msg.agentState = 'AWAITING_APPROVAL'
         currentState.value = 'AWAITING_APPROVAL'
         msg.pendingApproval = approval
-        // 如果气泡里还没说明文字，自动补上一句清晰的等待审批提示
         if (!msg.content && approval.actionSummary) {
-          // 说明为什么暂停以及正在等什么审批
           msg.content = `该操作属于敏感外部动作，已暂停执行并等待管理员审批：${approval.actionSummary}`
         }
         break
@@ -553,55 +801,39 @@ export const useChatStore = defineStore('chat', () => {
 
       // 整轮回答全部说完，后端发来最终汇总大礼包
       case 'done': {
-        // 把汇总数据按完整问答响应读取
         const res = obj as unknown as ChatAskResponse
-        // 计算最终状态（如果有待审批单，保持等待审批）
         const finalState =
           res.state || (msg.pendingApproval ? 'AWAITING_APPROVAL' : 'COMPLETED')
-        // 写入最终状态并关闭流式打字标记
         msg.agentState = finalState
         currentState.value = finalState
         msg.streaming = false
+        // 把所有还标着进行中的步骤统一收尾成已完成
+        settleRunningSteps(msg, 'done')
 
-        // 写入是否有真实证据支撑的结论
         if (typeof res.grounded === 'boolean') {
-          // 更新防幻觉标志
           msg.grounded = res.grounded
         }
-        // 如果前面没收到零散 token，就直接用最终完整答案填上
         if (typeof res.answer === 'string' && res.answer && !msg.content) {
-          // 写入完整答复
           msg.content = res.answer
         }
-        // 更新最终确认的引用证据清单
         if (Array.isArray(res.citations)) {
-          // 同步气泡和右侧面板的引用
           msg.citations = res.citations
           activeCitations.value = res.citations
         }
-        // 更新状态机步骤轨迹
         if (Array.isArray(res.stepTraces)) {
-          // 同步气泡和右侧面板的轨迹
           msg.stepTraces = res.stepTraces
           activeTraceSteps.value = res.stepTraces
         }
-        // 更新挂起的审批单（如果有）
         if (res.pendingApproval) {
-          // 绑定审批单
           msg.pendingApproval = res.pendingApproval
         }
-        // 记下这次对话的 Token 消耗和费用
         if (res.usage) {
-          // 保存用量数据
           msg.usage = res.usage
         }
-        // 记下本次回答总耗时
         if (typeof res.latencyMs === 'number') {
-          // 保存毫秒耗时
           msg.latencyMs = res.latencyMs
         }
 
-        // 把最终汇总指标更新到右侧面板顶部
         activeRunMeta.value = {
           runId: msg.agentRunId,
           latencyMs: msg.latencyMs,
@@ -614,11 +846,11 @@ export const useChatStore = defineStore('chat', () => {
 
       // 后端执行中途报错，把失败原因展示在气泡里
       case 'error': {
-        // 标记任务失败并结束打字状态
         msg.agentState = 'FAILED'
         currentState.value = 'FAILED'
         msg.streaming = false
-        // 提取报错文案
+        // 把正在运行的步骤标红成失败
+        settleRunningSteps(msg, 'failed')
         msg.error =
           typeof obj.message === 'string'
             ? obj.message
@@ -632,32 +864,23 @@ export const useChatStore = defineStore('chat', () => {
 
   // 用户点击“停止生成”按钮：先通知后端把任务刹停，再断开本地流连接
   async function interruptActiveRun() {
-    // 取出正在跑的任务编号
     const runId = activeRunId.value
-    // 如果后端已经发过任务编号，就发中断请求让后端也停下来
     if (runId) {
-      // 尝试通知后端中断任务
       try {
-        // 拿回中断后的运行快照
         const run = await agentApi.interruptRun(runId)
-        // 把中断状态同步到气泡上
         applyRunDetailToState(run)
         currentState.value = run.state
       } catch {
         // 哪怕后端刚刚已经跑完报错，下面依然要切断本地流
       }
     }
-    // 断开前端 SSE 流连接
     abortActiveStream()
   }
 
   // 从断点继续恢复被中断的智能体任务
   async function resumeRun(runId: string, messageId?: string) {
-    // 带上幂等键请求后端恢复执行
     const res = await agentApi.resumeRun(runId, generateIdempotencyKey('resume'))
-    // 把恢复跑完后的回答和轨迹同步到对应气泡
     applyChatAskResponse(res, messageId)
-    // 返回恢复结果
     return res
   }
 
@@ -668,43 +891,30 @@ export const useChatStore = defineStore('chat', () => {
     approved: boolean,
     comment?: string
   ) {
-    // 带上防重幂等键，把管理员的审批决定发给后端
     const res = await agentApi.decideApproval(
       approvalId,
       { approved, comment },
       generateIdempotencyKey('approval')
     )
-    // 找到挂着这张审批单的那条聊天消息
     const msg = messages.value.find((m) => m.pendingApproval?.id === approvalId)
-    // 更新卡片里的审批状态，如果批准后产生了新回答也写进气泡
     if (msg) {
-      // 刷新审批单状态（变为已批准或已拒绝）
       msg.pendingApproval = res.approval
-      // 有新生成的答复内容就更新展示
       if (res.answer) {
-        // 填入执行后的最终回复
         msg.content = res.answer
       }
     }
-    // 如果返回了最新的运行详情，一并刷新轨迹和状态
     if (res.run) {
-      // 同步轨迹和最终状态
       applyRunDetailToState(res.run, msg?.id)
     }
-    // 把完整审批结果返回给调用方
     return res
   }
 
   // 退出登录或切换账号时把整个聊天仓库彻底倒空，防止不同公司间串数据
   function reset() {
-    // 停掉流并清空当前对话与右侧面板
     startNewChat()
-    // 清空左侧历史会话列表
     conversations.value = []
-    // 重置加载开关
     conversationsLoading.value = false
     messagesLoading.value = false
-    // 清空选定的检索公司范围
     selectedWorkspaceId.value = ''
   }
 

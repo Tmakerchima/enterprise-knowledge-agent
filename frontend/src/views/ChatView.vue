@@ -34,6 +34,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 // 引入支持 [1][2] 点击角标的 Markdown 渲染组件
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+// 引入 Codex / Antigravity 风格实时思考与执行步骤组件
+import ThinkingStepsCard from '@/components/ThinkingStepsCard.vue'
 // 引入统一状态小徽章组件
 import StatusBadge from '@/components/StatusBadge.vue'
 // 引入敏感操作人工审批交互卡片
@@ -689,9 +691,18 @@ onMounted(async () => {
                 {{ msg.error }}
               </div>
 
-              <!-- AI 正文卡片：宽松内边距，阅读不累眼 -->
-              <div class="card px-5 py-4">
-                <!-- 还没吐出第一个字时展示柔和等待提示，吐字后渲染 Markdown 与可点击角标 -->
+              <!-- Codex / Antigravity 风格实时思考与执行步骤时间线（生成时展开，完成后自动折叠） -->
+              <ThinkingStepsCard
+                v-if="msg.thinkingSteps?.length || msg.reasoningText"
+                :steps="msg.thinkingSteps || []"
+                :reasoning-text="msg.reasoningText"
+                :streaming="msg.streaming"
+                :total-latency-ms="msg.latencyMs"
+              />
+
+              <!-- AI 正文卡片：只在真正收到回答文字（或无思考步骤的兼容流）时渲染，避免重复转圈框 -->
+              <div v-if="msg.content || (msg.streaming && !msg.thinkingSteps?.length)" class="card px-5 py-4">
+                <!-- 兼容无细粒度步骤时的兜底等待提示，吐字后渲染 Markdown 与可点击角标 -->
                 <div
                   v-if="msg.streaming && !msg.content"
                   class="flex items-center gap-2 text-xs text-slate-500"

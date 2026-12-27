@@ -527,6 +527,24 @@ export interface Conversation {
   updatedAt: string
 }
 
+// 聊天气泡上方实时展示的“思考与执行步骤”单条进度项（类似 Codex / Antigravity）
+export interface ThinkingStep {
+  // 步骤唯一标识（收到同一 id 会原地更新为完成或失败）
+  id: string
+  // 对应的智能体状态机站点名
+  state?: AgentRunState
+  // 给用户看的简洁中文步骤标题
+  title: string
+  // 补充细节说明（如命中的文档数量、工具参数安检结论）
+  detail?: string
+  // 当前执行状态：进行中、已完成、执行失败
+  status: 'running' | 'done' | 'failed'
+  // 如果这一步调用了工具，记录工具名称
+  toolName?: string | null
+  // 这一步花费的毫秒耗时
+  durationMs?: number | null
+}
+
 // 聊天画布上的单条气泡消息（用户问的或 AI 答的）
 export interface ChatMessage {
   // 消息唯一编号
@@ -547,6 +565,10 @@ export interface ChatMessage {
   agentState?: AgentRunState | null
   // 智能体思考和检索的每一步轨迹
   stepTraces?: AgentStepTrace[]
+  // 展示在气泡上方的实时思考与执行步骤清单
+  thinkingSteps?: ThinkingStep[]
+  // 大模型实时流式吐出的深度思考草稿文本（例如 DeepSeek reasoning_content）
+  reasoningText?: string
   // 挂在这条消息下的人工审批卡片（如果有）
   pendingApproval?: ApprovalRequest | null
   // 生成这条回答消耗的 Token 和费用
