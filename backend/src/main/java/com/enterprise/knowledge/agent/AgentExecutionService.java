@@ -19,6 +19,8 @@ import com.enterprise.knowledge.common.util.JsonUtils;
 import com.enterprise.knowledge.config.AppProperties;
 import com.enterprise.knowledge.domain.entity.*;
 import com.enterprise.knowledge.domain.enums.*;
+import com.enterprise.knowledge.rag.ConversationalQueryRewriter;
+import com.enterprise.knowledge.rag.ConversationalQueryRewriter.RewriteResult;
 import com.enterprise.knowledge.rag.PromptBuilder;
 import com.enterprise.knowledge.rag.dto.RagDtos.CitationDto;
 import com.enterprise.knowledge.rag.dto.RagDtos.RetrievedChunkDto;
@@ -68,6 +70,8 @@ public class AgentExecutionService {
     private final ToolArgumentValidator argumentValidator;
     // 把系统规矩、历史消息和知识片段拼成提示词的组装器
     private final PromptBuilder promptBuilder;
+    // 专门在多轮追问时结合上文补全主题词的对话改写器
+    private final ConversationalQueryRewriter queryRewriter;
     // 负责实际生成回答的 AI 模型客户端（支持云端大模型或离线测试模式）
     private final AiModelClient aiModelClient;
     // 负责统计和入账每次 AI 调用 Token 费用的小账房
@@ -110,6 +114,7 @@ public class AgentExecutionService {
                                  ToolRegistry toolRegistry,
                                  ToolArgumentValidator argumentValidator,
                                  PromptBuilder promptBuilder,
+                                 ConversationalQueryRewriter queryRewriter,
                                  AiModelClient aiModelClient,
                                  AiUsageService aiUsageService,
                                  AppProperties appProperties,
@@ -131,6 +136,8 @@ public class AgentExecutionService {
         this.argumentValidator = argumentValidator;
         // 保存提示词组装器引用
         this.promptBuilder = promptBuilder;
+        // 保存多轮追问改写器引用
+        this.queryRewriter = queryRewriter;
         // 保存 AI 客户端引用
         this.aiModelClient = aiModelClient;
         // 保存用量记账服务引用
@@ -256,15 +263,42 @@ public class AgentExecutionService {
 
         // 严密包裹整个流水线，出错统一转 FAILED，收尾务必清理内存里的中断标志防泄漏
         try {
-            // 第一步：PLANNING（分析意图并制定工具调用方案）
+            // 提前一次性加载本场对话最近几轮历史消息，供多轮追问改写与最终回答合成共用（避免重复查库）
+            List<AiMessage> recentHistory = loadRecentHistory(principal.workspaceId(), conversation.getId(), userMessage);
+
+            // 第一步：PLANNING（结合多轮上下文补全追问，并分析意图制定工具调用方案）
             long planStart = System.currentTimeMillis();
             // 切状态机到 PLANNING 并向前端直播进度
             AgentRunState from = transitionAndSave(run, AgentRunState.PLANNING, "plan_execution", cb, "正在分析意图与规划工具调用...");
             // 推送细粒度“理解问题并规划步骤”开始事件
             cb.onStep(run.getId(), run.getConversationId(), "plan_execution", AgentRunState.PLANNING,
                     "理解问题并规划步骤", "分析提问意图、租户权限范围与候选工具...", "running", null, null);
-            // 让规划器看懂问题并产出主工具与参数方案
-            plan = planner.plan(userMessage, mode, topK);
+
+            // 多轮上下文追问改写：第一轮零开销直通；后续追问自动补全省略主题（如“去西藏算几线”补全差旅标准）
+            long rewriteStart = System.currentTimeMillis();
+            // 执行多轮对话检索句改写
+            RewriteResult rewrite = queryRewriter.rewrite(
+                    userMessage, recentHistory, principal.workspaceId(), principal.userId(), run.getId());
+            // 取出最终拿去规划与检索的独立句子（原问题 userMessage 依然原封不动保留给前端和对话记录）
+            String effectiveQuery = rewrite.effectiveQuery();
+            // 如果确实触发了上下文改写，立刻推送“结合上文补全追问”实时步骤并记进历史轨迹
+            if (rewrite.rewritten()) {
+                // 计算多轮改写耗时毫秒数
+                long rewriteLatency = System.currentTimeMillis() - rewriteStart;
+                // 向前端实时思考卡片广播补全后的独立检索句
+                cb.onStep(run.getId(), run.getConversationId(), "rewrite_query", AgentRunState.PLANNING,
+                        "结合上文补全追问", "改写为独立检索句：「" + effectiveQuery + "」",
+                        "done", null, rewriteLatency);
+                // 写入 rewrite_query 步骤轨迹，确保刷新页面重看历史消息时也能完整还原改写句
+                recordTrace(run, stepCounter.incrementAndGet(), AgentRunState.PLANNING, AgentRunState.PLANNING,
+                        "rewrite_query", null,
+                        Map.of("originalMessage", userMessage, "historyCount", recentHistory.size()),
+                        Map.of("rewritten", true, "effectiveQuery", effectiveQuery, "reason", rewrite.reason()),
+                        "SUCCEEDED", 0, rewriteLatency, null);
+            }
+
+            // 让规划器基于补全后的独立检索句看懂问题并产出主工具与参数方案
+            plan = planner.plan(effectiveQuery, mode, topK);
             // 把方案 JSON 存盘方便中断后恢复
             run.setPlanJson(jsonUtils.toJson(plan));
             // 更新任务记录
@@ -274,7 +308,7 @@ public class AgentExecutionService {
             // 写入规划步骤轨迹
             recordTrace(run, stepCounter.incrementAndGet(), from, AgentRunState.PLANNING,
                     "plan_execution", plan.primaryTool(),
-                    Map.of("message", userMessage, "mode", mode.name(), "topK", topK),
+                    Map.of("message", userMessage, "effectiveQuery", effectiveQuery, "mode", mode.name(), "topK", topK),
                     Map.of("primaryTool", plan.primaryTool(), "alsoRunRagSearch", plan.alsoRunRagSearch(), "rationale", plan.rationale()),
                     "SUCCEEDED", 0, planLatency, null);
             // 推送意图规划完成事件（附选定工具、检索模式与耗时）
@@ -404,8 +438,8 @@ public class AgentExecutionService {
                             "running", "rag_search", null);
                     // 取出知识检索工具
                     AgentTool ragTool = toolRegistry.getRequired("rag_search");
-                    // 组装知识检索参数包
-                    Map<String, Object> ragArgs = Map.of("query", userMessage, "mode", mode.name(), "topK", topK);
+                    // 组装知识检索参数包（使用补全上下文后的独立检索句）
+                    Map<String, Object> ragArgs = Map.of("query", effectiveQuery, "mode", mode.name(), "topK", topK);
                     // 同样先过一遍参数安检
                     argumentValidator.validate(ragTool, ragArgs);
                     // 带超时重试跑完补充检索
@@ -435,10 +469,10 @@ public class AgentExecutionService {
                         runStart, cb);
             }
 
-            // 第五步：SYNTHESIZING -> COMPLETED（交给大模型结合证据生成带 [1][2] 引用的最终答案）
+            // 第五步：SYNTHESIZING -> COMPLETED（交给大模型结合上文历史与授权证据生成带 [1][2] 引用的最终答案）
             return synthesizeAndComplete(
                     principal, conversation, run, userMessage, retrievedChunks, citations, grounded,
-                    toolOutputSummary, stepCounter, runStart, streaming, cb);
+                    toolOutputSummary, recentHistory, stepCounter, runStart, streaming, cb);
 
         } catch (ApiException ex) {
             // 已知业务异常：如果任务还没落到终点站，补记 FAILED 状态再往外抛
@@ -1136,6 +1170,27 @@ public class AgentExecutionService {
         return new RagStepResult(chunks, citations, grounded);
     }
 
+    // 终章大合成快捷重载（供断点恢复流程复用，内部自动加载最近对话历史）
+    private ChatAskResponse synthesizeAndComplete(UserPrincipal principal,
+                                                  Conversation conversation,
+                                                  AgentRun run,
+                                                  String userMessage,
+                                                  List<RetrievedChunkDto> retrievedChunks,
+                                                  List<CitationDto> citations,
+                                                  boolean grounded,
+                                                  String toolOutputSummary,
+                                                  AtomicInteger stepCounter,
+                                                  long runStart,
+                                                  boolean streaming,
+                                                  AgentEventListener cb) {
+        // 加载最近历史消息后委托给主合成方法
+        List<AiMessage> history = loadRecentHistory(principal.workspaceId(), conversation.getId(), userMessage);
+        // 调用携带预加载历史的完整合成流程
+        return synthesizeAndComplete(
+                principal, conversation, run, userMessage, retrievedChunks, citations, grounded,
+                toolOutputSummary, history, stepCounter, runStart, streaming, cb);
+    }
+
     // 终章大合成（SYNTHESIZING -> COMPLETED）：没证据直接诚实拒答防幻觉，有证据就喂给大模型写带引用的好答案
     private ChatAskResponse synthesizeAndComplete(UserPrincipal principal,
                                                   Conversation conversation,
@@ -1145,6 +1200,7 @@ public class AgentExecutionService {
                                                   List<CitationDto> citations,
                                                   boolean grounded,
                                                   String toolOutputSummary,
+                                                  List<AiMessage> preloadedHistory,
                                                   AtomicInteger stepCounter,
                                                   long runStart,
                                                   boolean streaming,
@@ -1163,8 +1219,8 @@ public class AgentExecutionService {
                         : " 基于 " + citations.size() + " 条授权原文组织带引用答复..."),
                 "running", null, null);
 
-        // 读取最近几轮聊天记录让大模型懂上下文，然后组装严谨的防幻觉提示词
-        List<AiMessage> history = loadRecentHistory(principal.workspaceId(), conversation.getId(), userMessage);
+        // 直接复用预加载的最近几轮聊天记录让大模型懂上下文，然后组装严谨的防幻觉提示词
+        List<AiMessage> history = preloadedHistory != null ? preloadedHistory : List.of();
         // 只有 grounded=true 时才把检索切片塞进提示词，避免弱相关碎片干扰模型
         List<AiMessage> promptMessages = promptBuilder.buildGroundedMessages(
                 userMessage, grounded ? retrievedChunks : List.of(), toolOutputSummary, history);
