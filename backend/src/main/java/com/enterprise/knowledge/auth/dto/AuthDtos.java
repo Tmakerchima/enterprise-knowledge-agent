@@ -4,6 +4,7 @@ import com.enterprise.knowledge.domain.entity.User;
 import com.enterprise.knowledge.domain.entity.Workspace;
 import com.enterprise.knowledge.domain.enums.Department;
 import com.enterprise.knowledge.domain.enums.UserRole;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -111,11 +112,13 @@ public final class AuthDtos {
             WorkspaceSummary workspace
     ) {}
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record DemoAccountHint(
             String email,
             String displayName,
             UserRole role,
-            Department department
+            Department department,
+            String demoPassword
     ) {}
 
     public record DemoStatusResponse(

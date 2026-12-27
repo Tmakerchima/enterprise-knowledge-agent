@@ -1,5 +1,6 @@
 package com.enterprise.knowledge;
 
+import com.enterprise.knowledge.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,65 @@ class AuthAndTenantIsolationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private AppProperties appProperties;
+
+    @Test
+    void demoStatusExposesConfiguredPasswordsOnlyWhenSeedAndAutofillEnabled() throws Exception {
+        AppProperties.Demo demo = appProperties.getDemo();
+        boolean origSeed = demo.isSeedEnabled();
+        boolean origAutofill = demo.isAutofillEnabled();
+        String origGlobalPwd = demo.getGlobalAdminPassword();
+        String origAdminPwd = demo.getAdminPassword();
+        String origFinancePwd = demo.getFinancePassword();
+        String origMemberPwd = demo.getMemberPassword();
+
+        try {
+            // 1. Seed disabled -> exposes nothing
+            demo.setSeedEnabled(false);
+            mockMvc.perform(get("/api/v1/auth/demo-status"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enabled").value(false))
+                    .andExpect(jsonPath("$.accounts.length()").value(0));
+
+            // 2. Seed enabled + autofill enabled -> returns all 4 configured passwords (with fallback to adminPwd)
+            demo.setSeedEnabled(true);
+            demo.setAutofillEnabled(true);
+            demo.setGlobalAdminPassword("TestGlobal!1");
+            demo.setAdminPassword("TestAdmin!2");
+            demo.setFinancePassword(""); // should fall back to adminPassword
+            demo.setMemberPassword("TestMember!4");
+
+            mockMvc.perform(get("/api/v1/auth/demo-status"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enabled").value(true))
+                    .andExpect(jsonPath("$.accounts.length()").value(4))
+                    .andExpect(jsonPath("$.accounts[0].role").value("GLOBAL_ADMIN"))
+                    .andExpect(jsonPath("$.accounts[0].demoPassword").value("TestGlobal!1"))
+                    .andExpect(jsonPath("$.accounts[1].demoPassword").value("TestAdmin!2"))
+                    .andExpect(jsonPath("$.accounts[2].demoPassword").value("TestAdmin!2"))
+                    .andExpect(jsonPath("$.accounts[3].demoPassword").value("TestMember!4"));
+
+            // 3. Seed enabled + autofill disabled -> demoPassword omitted / absent
+            demo.setAutofillEnabled(false);
+            mockMvc.perform(get("/api/v1/auth/demo-status"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.enabled").value(true))
+                    .andExpect(jsonPath("$.accounts.length()").value(4))
+                    .andExpect(jsonPath("$.accounts[0].demoPassword").doesNotExist())
+                    .andExpect(jsonPath("$.accounts[1].demoPassword").doesNotExist())
+                    .andExpect(jsonPath("$.accounts[2].demoPassword").doesNotExist())
+                    .andExpect(jsonPath("$.accounts[3].demoPassword").doesNotExist());
+        } finally {
+            demo.setSeedEnabled(origSeed);
+            demo.setAutofillEnabled(origAutofill);
+            demo.setGlobalAdminPassword(origGlobalPwd);
+            demo.setAdminPassword(origAdminPwd);
+            demo.setFinancePassword(origFinancePwd);
+            demo.setMemberPassword(origMemberPwd);
+        }
+    }
 
     @Test
     void healthEndpointIsPublicAndReportsHonestProviderStatus() throws Exception {

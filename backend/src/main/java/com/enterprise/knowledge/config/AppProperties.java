@@ -346,6 +346,7 @@ public class AppProperties {
 
     public static class Demo {
         private boolean seedEnabled = false;
+        private boolean autofillEnabled = true;
         private String docsDir = "../demo-docs";
         private String workspaceName = "星辰智联科技有限公司 (Demo Workspace)";
         private String globalAdminEmail = "global-admin@knowledge.demo";
@@ -356,6 +357,14 @@ public class AppProperties {
         private String financePassword = "";
         private String memberEmail = "member@starlink-demo.local";
         private String memberPassword = "";
+
+        public boolean isAutofillEnabled() {
+            return autofillEnabled;
+        }
+
+        public void setAutofillEnabled(boolean autofillEnabled) {
+            this.autofillEnabled = autofillEnabled;
+        }
 
         public String getGlobalAdminEmail() {
             return globalAdminEmail;

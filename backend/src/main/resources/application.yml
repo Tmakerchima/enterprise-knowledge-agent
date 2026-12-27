@@ -77,6 +77,7 @@ app:
     max-history-messages: ${AGENT_MAX_HISTORY_MESSAGES:10}
   demo:
     seed-enabled: ${APP_DEMO_SEED_ENABLED:false}
+    autofill-enabled: ${APP_DEMO_AUTOFILL_ENABLED:true}
     docs-dir: ${APP_DEMO_DOCS_DIR:../demo-docs}
     workspace-name: ${DEMO_WORKSPACE_NAME:星辰智联科技有限公司（演示空间）}
     global-admin-email: ${DEMO_GLOBAL_ADMIN_EMAIL:global-admin@knowledge.demo}

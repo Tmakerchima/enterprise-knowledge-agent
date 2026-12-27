@@ -102,11 +102,24 @@ public class AuthService {
         if (!enabled) {
             return new DemoStatusResponse(false, null, List.of());
         }
+        boolean autofill = demo.isAutofillEnabled();
+        String adminPwd = demo.getAdminPassword();
+        String globalPwd = (demo.getGlobalAdminPassword() != null && !demo.getGlobalAdminPassword().isBlank())
+                ? demo.getGlobalAdminPassword() : adminPwd;
+        String financePwd = (demo.getFinancePassword() != null && !demo.getFinancePassword().isBlank())
+                ? demo.getFinancePassword() : adminPwd;
+        String memberPwd = (demo.getMemberPassword() != null && !demo.getMemberPassword().isBlank())
+                ? demo.getMemberPassword() : adminPwd;
+
         List<DemoAccountHint> accounts = List.of(
-                new DemoAccountHint(demo.getGlobalAdminEmail(), "全球管理员（全平台 12 家企业 · 全部文档）", UserRole.GLOBAL_ADMIN, Department.GENERAL),
-                new DemoAccountHint(demo.getAdminEmail(), "星辰智联管理员（仅本公司 5 份文档）", UserRole.ADMIN, Department.GENERAL),
-                new DemoAccountHint(demo.getFinanceEmail(), "星辰智联财务专员（本公司全员+财务）", UserRole.MEMBER, Department.FINANCE),
-                new DemoAccountHint(demo.getMemberEmail(), "星辰智联普通员工（仅本公司全员）", UserRole.MEMBER, Department.ENGINEERING)
+                new DemoAccountHint(demo.getGlobalAdminEmail(), "全球管理员（全平台 12 家企业 · 全部文档）",
+                        UserRole.GLOBAL_ADMIN, Department.GENERAL, autofill ? globalPwd : null),
+                new DemoAccountHint(demo.getAdminEmail(), "星辰智联管理员（仅本公司 5 份文档）",
+                        UserRole.ADMIN, Department.GENERAL, autofill ? adminPwd : null),
+                new DemoAccountHint(demo.getFinanceEmail(), "星辰智联财务专员（本公司全员+财务）",
+                        UserRole.MEMBER, Department.FINANCE, autofill ? financePwd : null),
+                new DemoAccountHint(demo.getMemberEmail(), "星辰智联普通员工（仅本公司全员）",
+                        UserRole.MEMBER, Department.ENGINEERING, autofill ? memberPwd : null)
         );
         return new DemoStatusResponse(true, demo.getWorkspaceName(), accounts);
     }
