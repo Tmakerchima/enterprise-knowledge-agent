@@ -33,9 +33,12 @@ export function buildStepsFromTraces(traces?: AgentStepTrace[]): ThinkingStep[] 
     // 提取步骤名和目标状态，方便决定中文标题
     const stepName = trace.stepName || ''
     const toState = trace.toState as AgentRunState | undefined
-    // 按步骤类型匹配清晰的中文标题
+    // 按步骤类型匹配清晰的中文标题（先精确匹配多轮追问改写，避免落入通用规划分支）
     let title = stepName || `执行步骤 ${trace.stepOrder ?? idx + 1}`
-    if (stepName === 'plan_execution' || toState === 'PLANNING') {
+    if (stepName === 'rewrite_query') {
+      // 多轮追问结合上文补全完整检索句
+      title = '结合上文补全追问'
+    } else if (stepName === 'plan_execution' || toState === 'PLANNING') {
       // 意图规划站
       title = '完成意图规划'
     } else if (stepName === 'validate_tool_arguments' || toState === 'TOOL_VALIDATION') {
@@ -55,11 +58,21 @@ export function buildStepsFromTraces(traces?: AgentStepTrace[]): ThinkingStep[] 
       title = '回答生成完成'
     }
 
-    // 整理一句简短易懂的细节说明（优先展示报错或工具名称）
+    // 整理一句简短易懂的细节说明（优先展示报错、追问改写结果或工具名称）
     let detail: string | undefined
     if (trace.errorMessage) {
       // 出错时把错误原因附在步骤下方
       detail = trace.errorMessage
+    } else if (stepName === 'rewrite_query' && trace.outputJson) {
+      // 从改写结果 JSON 里取出补全后的独立检索句，方便回看历史追问
+      try {
+        const parsed = JSON.parse(trace.outputJson) as { effectiveQuery?: unknown }
+        if (typeof parsed.effectiveQuery === 'string' && parsed.effectiveQuery.trim()) {
+          detail = `改写为独立检索句：「${parsed.effectiveQuery.trim()}」`
+        }
+      } catch {
+        // 解析失败时安静回退，不影响正常显示
+      }
     } else if (trace.toolName) {
       // 调用了工具就展示工具名字
       detail = `使用工具 ${trace.toolName}`

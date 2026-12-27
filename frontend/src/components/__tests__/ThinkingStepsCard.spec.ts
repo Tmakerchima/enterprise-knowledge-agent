@@ -183,16 +183,31 @@ describe('ThinkingStepsCard component & live SSE thinking steps', () => {
     expect(store.messages[1].thinkingSteps?.every((s) => s.status === 'done')).toBe(true)
   })
 
-  it('converts historical DB AgentStepTrace records into readable Chinese ThinkingSteps', () => {
+  it('converts historical DB AgentStepTrace records (including rewrite_query) into readable Chinese ThinkingSteps', () => {
     const steps = buildStepsFromTraces([
-      { id: 't1', stepOrder: 1, fromState: 'CREATED', toState: 'PLANNING', stepName: 'plan_execution', latencyMs: 5 },
-      { id: 't2', stepOrder: 2, fromState: 'PLANNING', toState: 'RETRIEVING', stepName: 'execute_rag_search', toolName: 'rag_search', latencyMs: 41 },
-      { id: 't3', stepOrder: 3, fromState: 'RETRIEVING', toState: 'COMPLETED', stepName: 'synthesize_answer', latencyMs: 1200 }
+      {
+        id: 't0',
+        stepOrder: 1,
+        fromState: 'CREATED',
+        toState: 'PLANNING',
+        stepName: 'rewrite_query',
+        outputJson: JSON.stringify({ effectiveQuery: '去西藏出差算几线城市，公司的差旅住宿报销标准是多少？' }),
+        latencyMs: 18
+      },
+      { id: 't1', stepOrder: 2, fromState: 'CREATED', toState: 'PLANNING', stepName: 'plan_execution', latencyMs: 5 },
+      { id: 't2', stepOrder: 3, fromState: 'PLANNING', toState: 'RETRIEVING', stepName: 'execute_rag_search', toolName: 'rag_search', latencyMs: 41 },
+      { id: 't3', stepOrder: 4, fromState: 'RETRIEVING', toState: 'COMPLETED', stepName: 'synthesize_answer', latencyMs: 1200 }
     ])
 
-    expect(steps).toHaveLength(3)
-    expect(steps[0].title).toBe('完成意图规划')
-    expect(steps[1]).toMatchObject({ title: '知识库检索完成', toolName: 'rag_search', durationMs: 41, status: 'done' })
-    expect(steps[2].title).toBe('回答生成完成')
+    expect(steps).toHaveLength(4)
+    expect(steps[0]).toMatchObject({
+      title: '结合上文补全追问',
+      detail: '改写为独立检索句：「去西藏出差算几线城市，公司的差旅住宿报销标准是多少？」',
+      durationMs: 18,
+      status: 'done'
+    })
+    expect(steps[1].title).toBe('完成意图规划')
+    expect(steps[2]).toMatchObject({ title: '知识库检索完成', toolName: 'rag_search', durationMs: 41, status: 'done' })
+    expect(steps[3].title).toBe('回答生成完成')
   })
 })
