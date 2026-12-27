@@ -20,9 +20,34 @@ const okDemoStatus: DemoStatusResponse = {
   enabled: true,
   workspaceName: '星辰智联科技有限公司（演示空间）',
   accounts: [
-    { email: 'admin@starlinktech.demo', displayName: '演示管理员', role: 'ADMIN', department: 'GENERAL' },
-    { email: 'finance@starlinktech.demo', displayName: '演示财务', role: 'MEMBER', department: 'FINANCE' },
-    { email: 'member@starlinktech.demo', displayName: '演示员工', role: 'MEMBER', department: 'ENGINEERING' }
+    {
+      email: 'global-admin@knowledge.demo',
+      displayName: '全球管理员（全平台 12 家企业 · 全部文档）',
+      role: 'GLOBAL_ADMIN',
+      department: 'GENERAL',
+      demoPassword: 'DemoGlobalPassword!2026'
+    },
+    {
+      email: 'admin@starlinktech.demo',
+      displayName: '演示管理员',
+      role: 'ADMIN',
+      department: 'GENERAL',
+      demoPassword: 'DemoAdminPassword!2026'
+    },
+    {
+      email: 'finance@starlinktech.demo',
+      displayName: '演示财务',
+      role: 'MEMBER',
+      department: 'FINANCE',
+      demoPassword: 'DemoFinancePassword!2026'
+    },
+    {
+      email: 'member@starlinktech.demo',
+      displayName: '演示员工',
+      role: 'MEMBER',
+      department: 'ENGINEERING',
+      demoPassword: 'DemoMemberPassword!2026'
+    }
   ]
 }
 
@@ -216,6 +241,76 @@ describe('AuthView Render cold-start resilience', () => {
     expect(loginSpy).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[role="alert"]').text()).toContain('邮箱或密码错误')
     expect(wrapper.find('[data-testid="retry-status-text"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('auto-fills BOTH email and demoPassword and clears errorMessage when clicking a demo account card', async () => {
+    vi.spyOn(healthApi, 'getHealth').mockResolvedValue(okHealth)
+    vi.spyOn(authApi, 'demoStatus').mockResolvedValue(okDemoStatus)
+    vi.spyOn(authApi, 'login').mockRejectedValueOnce(
+      new ApiError({ status: 401, code: 'INVALID_CREDENTIALS', message: '旧密码错误' })
+    )
+
+    const { wrapper } = await mountAuthView()
+    await flushPromises()
+
+    // Simulate wrong Chrome autofill password triggering a 401 error
+    const emailInput = wrapper.find('input[type="email"]')
+    const passwordInput = wrapper.find('[data-testid="login-password-input"]')
+    await emailInput.setValue('stale@wrong.com')
+    await passwordInput.setValue('WrongBrowserAutofill')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('旧密码错误')
+
+    // Click GLOBAL_ADMIN demo card -> overwrites both email & password and clears error alert
+    const globalCard = wrapper.find('[data-testid="demo-account-global_admin"]')
+    expect(globalCard.exists()).toBe(true)
+    expect(globalCard.html()).toContain('bg-violet-600')
+    await globalCard.trigger('click')
+    await flushPromises()
+
+    expect((emailInput.element as HTMLInputElement).value).toBe('global-admin@knowledge.demo')
+    expect((passwordInput.element as HTMLInputElement).value).toBe('DemoGlobalPassword!2026')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('toggles password visibility between password and text on both Login and Register tabs', async () => {
+    vi.spyOn(healthApi, 'getHealth').mockResolvedValue(okHealth)
+    vi.spyOn(authApi, 'demoStatus').mockResolvedValue(okDemoStatus)
+
+    const { wrapper } = await mountAuthView()
+    await flushPromises()
+
+    // Login tab password eye toggle
+    const loginInput = wrapper.find('[data-testid="login-password-input"]')
+    const loginToggle = wrapper.find('[data-testid="toggle-login-password"]')
+    expect(loginInput.attributes('type')).toBe('password')
+    expect(loginToggle.attributes('aria-label')).toBe('显示密码')
+
+    await loginToggle.trigger('click')
+    expect(loginInput.attributes('type')).toBe('text')
+    expect(loginToggle.attributes('aria-label')).toBe('隐藏密码')
+
+    await loginToggle.trigger('click')
+    expect(loginInput.attributes('type')).toBe('password')
+
+    // Switch to Register tab and test register password eye toggle
+    const registerTabBtn = wrapper.findAll('button').find((b) => b.text().includes('创建企业工作区'))
+    expect(registerTabBtn).toBeDefined()
+    await registerTabBtn!.trigger('click')
+
+    const regInput = wrapper.find('[data-testid="register-password-input"]')
+    const regToggle = wrapper.find('[data-testid="toggle-register-password"]')
+    expect(regInput.attributes('type')).toBe('password')
+    expect(regToggle.attributes('aria-label')).toBe('显示密码')
+
+    await regToggle.trigger('click')
+    expect(regInput.attributes('type')).toBe('text')
+    expect(regToggle.attributes('aria-label')).toBe('隐藏密码')
 
     wrapper.unmount()
   })

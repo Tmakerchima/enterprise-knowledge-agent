@@ -13,13 +13,16 @@ import {
   Sun,
   Moon,
   CloudCog,
-  Globe
+  Globe,
+  Eye,
+  EyeOff
 } from 'lucide-vue-next'
 import { healthApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useToastStore } from '@/stores/toast'
 import { ApiError } from '@/api/client'
+import type { DemoAccountInfo } from '@/types/api'
 import { departmentLabel } from '@/utils/format'
 import {
   COLD_START_MAX_AUTH_RETRIES,
@@ -54,6 +57,8 @@ const registerForm = reactive({
 
 const errorMessage = ref<string | null>(null)
 const fieldErrors = ref<Record<string, string>>({})
+const showLoginPassword = ref(false)
+const showRegisterPassword = ref(false)
 
 // Cold-start warm-up & retry state (handles Render Free Tier idle spin-down gracefully)
 const backendWaking = ref(false)
@@ -168,11 +173,19 @@ function switchTab(tab: 'login' | 'register') {
   activeTab.value = tab
   errorMessage.value = null
   fieldErrors.value = {}
+  showLoginPassword.value = false
+  showRegisterPassword.value = false
 }
 
-function selectDemoEmail(email: string) {
+function selectDemoAccount(acc: DemoAccountInfo) {
   switchTab('login')
-  loginForm.email = email
+  loginForm.email = acc.email
+  loginForm.password = acc.demoPassword || ''
+  if (acc.demoPassword) {
+    toast.info('已自动填入账号与密码，可直接点击登录', acc.email)
+  } else {
+    toast.info('已填入演示账号邮箱，请输入密码后登录', acc.email)
+  }
 }
 
 async function handleLogin() {
@@ -407,14 +420,29 @@ onUnmounted(() => {
             <label class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
               密码
             </label>
-            <input
-              v-model="loginForm.password"
-              type="password"
-              required
-              autocomplete="current-password"
-              class="input-field"
-              placeholder="请输入账号密码"
-            />
+            <div class="relative">
+              <input
+                v-model="loginForm.password"
+                :type="showLoginPassword ? 'text' : 'password'"
+                required
+                autocomplete="current-password"
+                class="input-field pr-11"
+                placeholder="请输入账号密码"
+                data-testid="login-password-input"
+              />
+              <button
+                type="button"
+                class="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-all duration-150 hover:bg-slate-200/70 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 active:scale-90 dark:text-slate-400 dark:hover:bg-slate-700/70 dark:hover:text-slate-200"
+                :aria-label="showLoginPassword ? '隐藏密码' : '显示密码'"
+                :aria-pressed="showLoginPassword"
+                :title="showLoginPassword ? '隐藏密码' : '显示密码'"
+                data-testid="toggle-login-password"
+                @click="showLoginPassword = !showLoginPassword"
+              >
+                <EyeOff v-if="showLoginPassword" class="h-4 w-4 transition-transform duration-150" />
+                <Eye v-else class="h-4 w-4 transition-transform duration-150" />
+              </button>
+            </div>
           </div>
 
           <!-- Calm Render Cold-Start Wake-Up Status Banner -->
@@ -488,15 +516,30 @@ onUnmounted(() => {
             <label class="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
               设置密码（至少 8 位）
             </label>
-            <input
-              v-model="registerForm.password"
-              type="password"
-              required
-              minlength="8"
-              autocomplete="new-password"
-              class="input-field"
-              placeholder="请设置高强度密码"
-            />
+            <div class="relative">
+              <input
+                v-model="registerForm.password"
+                :type="showRegisterPassword ? 'text' : 'password'"
+                required
+                minlength="8"
+                autocomplete="new-password"
+                class="input-field pr-11"
+                placeholder="请设置高强度密码"
+                data-testid="register-password-input"
+              />
+              <button
+                type="button"
+                class="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-500 transition-all duration-150 hover:bg-slate-200/70 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 active:scale-90 dark:text-slate-400 dark:hover:bg-slate-700/70 dark:hover:text-slate-200"
+                :aria-label="showRegisterPassword ? '隐藏密码' : '显示密码'"
+                :aria-pressed="showRegisterPassword"
+                :title="showRegisterPassword ? '隐藏密码' : '显示密码'"
+                data-testid="toggle-register-password"
+                @click="showRegisterPassword = !showRegisterPassword"
+              >
+                <EyeOff v-if="showRegisterPassword" class="h-4 w-4 transition-transform duration-150" />
+                <Eye v-else class="h-4 w-4 transition-transform duration-150" />
+              </button>
+            </div>
           </div>
 
           <!-- Calm Render Cold-Start Wake-Up Status Banner -->
@@ -545,6 +588,13 @@ onUnmounted(() => {
           <Info class="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{{ auth.demoStatus.message || auth.demoStatus.passwordHint }}</span>
         </p>
+        <p
+          v-else-if="auth.demoStatus.accounts?.some((a) => a.demoPassword)"
+          class="mt-1.5 flex items-start gap-1.5 text-[11px] text-indigo-700/90 dark:text-indigo-300/90"
+        >
+          <Info class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>点击下方任意演示角色卡片，即可自动填入邮箱与密码并登录体验。</span>
+        </p>
 
         <div v-if="auth.demoStatus.accounts?.length" class="mt-3 space-y-1.5">
           <button
@@ -554,17 +604,17 @@ onUnmounted(() => {
             class="flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-all"
             :class="
               acc.role === 'GLOBAL_ADMIN'
-                ? 'border-violet-300/90 bg-gradient-to-r from-violet-50/90 via-white to-amber-50/80 shadow-subtle hover:border-violet-500 dark:border-violet-500/40 dark:from-violet-950/50 dark:via-[#141822] dark:to-amber-950/30 dark:hover:border-violet-400'
+                ? 'border-violet-300 bg-violet-50/75 shadow-subtle hover:border-violet-500 hover:bg-violet-50 dark:border-violet-500/45 dark:bg-violet-950/35 dark:hover:border-violet-400'
                 : 'border-indigo-200/80 bg-white/90 hover:border-indigo-400 hover:bg-white dark:border-indigo-500/25 dark:bg-[#141822] dark:hover:border-indigo-400'
             "
             :data-testid="`demo-account-${acc.role.toLowerCase()}`"
-            @click="selectDemoEmail(acc.email)"
+            @click="selectDemoAccount(acc)"
           >
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 <Globe
                   v-if="acc.role === 'GLOBAL_ADMIN'"
-                  class="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-amber-300"
+                  class="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300"
                 />
                 <p class="truncate font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
                   {{ acc.email }}
@@ -575,10 +625,10 @@ onUnmounted(() => {
               </p>
             </div>
             <span
-              class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              class="shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-mono text-[10px] font-semibold"
               :class="
                 acc.role === 'GLOBAL_ADMIN'
-                  ? 'bg-gradient-to-r from-violet-600 to-amber-600 text-white dark:from-violet-500 dark:to-amber-500'
+                  ? 'bg-violet-600 text-white shadow-sm dark:bg-violet-500 dark:text-white'
                   : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
               "
             >

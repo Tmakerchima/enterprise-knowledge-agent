@@ -383,10 +383,10 @@ onMounted(async () => {
           <!-- GLOBAL_ADMIN ONLY: Optional Tenant Scope Selector -->
           <label
             v-if="auth.isGlobalAdmin"
-            class="flex items-center gap-1.5 text-xs text-violet-700 dark:text-violet-300"
+            class="flex items-center gap-1.5 whitespace-nowrap text-xs text-violet-700 dark:text-violet-300"
           >
             <Globe class="h-3.5 w-3.5 shrink-0" />
-            <span class="hidden md:inline">检索范围</span>
+            <span class="hidden whitespace-nowrap md:inline">检索范围</span>
             <select
               v-model="chat.selectedWorkspaceId"
               class="max-w-[180px] rounded-md border border-violet-200 bg-violet-50/70 px-2 py-0.5 text-xs font-medium text-violet-900 dark:border-violet-500/35 dark:bg-violet-950/40 dark:text-violet-200"

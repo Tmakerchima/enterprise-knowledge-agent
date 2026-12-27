@@ -340,9 +340,13 @@ onMounted(() => {
 
         <div class="mt-4 grid gap-3 sm:grid-cols-2">
           <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">
-            <p class="text-[11px] text-slate-500">AI Provider / 配置状态</p>
+            <p class="text-[11px] text-slate-500">AI Provider / 活跃模型</p>
             <p class="mt-1 font-mono text-sm font-semibold text-slate-900 dark:text-white">
-              {{ auth.health?.aiProvider || '—' }}
+              {{
+                auth.health?.aiConfigured && auth.health?.chatModel
+                  ? auth.health.chatModel
+                  : auth.health?.aiProvider || '—'
+              }}
               <span
                 class="ml-1.5 rounded px-1.5 py-0.5 text-[10px]"
                 :class="
@@ -353,6 +357,9 @@ onMounted(() => {
               >
                 {{ auth.health?.aiConfigured ? 'Live API' : 'Local / Test Mode' }}
               </span>
+            </p>
+            <p v-if="auth.health?.embeddingProvider" class="mt-0.5 font-mono text-[10px] text-slate-500">
+              Provider: {{ auth.health.aiProvider }} · Embedding: {{ auth.health.embeddingProvider }}
             </p>
           </div>
           <div class="rounded-lg bg-slate-50 p-3 dark:bg-[#0b0d12]">

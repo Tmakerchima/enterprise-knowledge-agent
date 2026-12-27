@@ -264,7 +264,11 @@ onMounted(() => {
             />
             <Activity class="h-3.5 w-3.5 text-slate-400" />
             <span class="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-              {{ auth.health ? `${auth.health.aiProvider} · ${auth.health.vectorStoreMode}` : 'Connecting API...' }}
+              {{
+                auth.health
+                  ? `${auth.health.aiConfigured && auth.health.chatModel ? auth.health.chatModel : auth.health.aiProvider} · ${auth.health.vectorStoreMode}`
+                  : 'Connecting API...'
+              }}
             </span>
           </div>
 

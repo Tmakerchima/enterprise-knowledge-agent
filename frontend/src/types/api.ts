@@ -50,6 +50,8 @@ export interface HealthResponse {
   vectorStoreMode: string
   aiProvider: string
   aiConfigured: boolean
+  chatModel?: string
+  embeddingProvider?: string
   timestamp?: string
 }
 
@@ -95,6 +97,7 @@ export interface DemoAccountInfo {
   displayName?: string
   role: Role
   department: Department
+  demoPassword?: string | null
 }
 
 export interface DemoStatusResponse {

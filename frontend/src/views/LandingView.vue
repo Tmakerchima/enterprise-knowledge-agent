@@ -103,7 +103,7 @@ onMounted(() => {
             class="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:bg-[#141822] dark:text-slate-300 md:flex"
           >
             <span class="h-2 w-2 rounded-full bg-emerald-500" />
-            <span>API UP · {{ auth.health.aiProvider }}</span>
+            <span>API UP · {{ auth.health.aiConfigured && auth.health.chatModel ? auth.health.chatModel : auth.health.aiProvider }}</span>
           </div>
 
           <button
